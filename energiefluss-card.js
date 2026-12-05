@@ -4,7 +4,7 @@
  * Installation über HACS (Typ Dashboard) oder manuell als JavaScript-Modul (Dashboard-Ressource).
  * Alle Symbole sind eingebettet; Bildwert "ef:<name>" = eingebautes Symbol, sonst Pfad/URL.
  */
-const EF_VERSION = '2.11.0';
+const EF_VERSION = '2.12.0';
 
 // ICONS-START (automatisch erzeugt von tools/embed_icons.py)
 const EF_ICONS = {
@@ -490,25 +490,25 @@ class EnergieflussCard extends HTMLElement {
         .cons.open .cons-body { display:grid; }
         .ci { display:flex; align-items:center; gap:8px; padding:8px 10px; border-radius:10px; cursor:pointer;
               background:var(--secondary-background-color, rgba(127,127,127,.12)); user-select:none; -webkit-tap-highlight-color:transparent; }
-        .ci ha-icon { --mdc-icon-size:22px; color:var(--primary-text-color); flex:none; }
-        .ci img { width:28px; height:28px; margin:-2px; object-fit:contain; flex:none; }
+        .ci ha-icon { --mdc-icon-size:30px; margin:-4px -2px; color:var(--primary-text-color); flex:none; }
+        .ci img { width:40px; height:40px; margin:-8px -5px; object-fit:contain; flex:none; }
         .ci .t { min-width:0; }
         .ci .n { font-size:13px; color:var(--primary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
         .ci .w { font-size:12px; color:var(--secondary-text-color); }
         .ci.idle { opacity:.5; }
         .cons.compact .cons-body { grid-template-columns:repeat(3, minmax(0,1fr)); gap:6px; }
         .cons.compact .ci { padding:6px 8px; gap:6px; border-radius:8px; }
-        .cons.compact .ci ha-icon { --mdc-icon-size:18px; }
-        .cons.compact .ci svg.mono { width:18px; height:18px; }
+        .cons.compact .ci ha-icon { --mdc-icon-size:26px; margin:-4px -2px; }
+        .cons.compact .ci svg.mono { width:26px; height:26px; margin:-4px -2px; flex:none; }
         .cons.compact .ci .n { font-size:12px; } .cons.compact .ci .w { font-size:11px; }
         /* feste Spaltenzahl der Verbraucherliste (Einstellung consumers_columns) */
         .cons.cols-2 .cons-body { grid-template-columns:repeat(2, minmax(0,1fr)); }
         .cons.cols-3 .cons-body { grid-template-columns:repeat(3, minmax(0,1fr)); }
         .cons.cols-4 .cons-body { grid-template-columns:repeat(4, minmax(0,1fr)); gap:4px; }
-        .cons.cols-4 .ci { padding:6px; gap:5px; border-radius:8px; }
-        .cons.cols-4 .ci img { width:22px; height:22px; margin:-1px; }
-        .cons.cols-4 .ci ha-icon { --mdc-icon-size:18px; }
-        .cons.cols-4 .ci svg.mono { width:18px; height:18px; }
+        .cons.cols-4 .ci { padding:6px 3px; gap:3px; border-radius:8px; }
+        .cons.cols-4 .ci img { width:34px; height:34px; margin:-6px -4px; }
+        .cons.cols-4 .ci ha-icon { --mdc-icon-size:26px; margin:-4px -1px; }
+        .cons.cols-4 .ci svg.mono { width:26px; height:26px; margin:-4px -1px; }
         .cons.cols-4 .ci .n { font-size:11.5px; } .cons.cols-4 .ci .w { font-size:11px; }
         .empty { grid-column:1/-1; font-size:13px; color:var(--secondary-text-color); padding:4px 6px 8px; }
       </style>

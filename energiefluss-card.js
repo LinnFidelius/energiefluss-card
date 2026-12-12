@@ -4,7 +4,7 @@
  * Installation über HACS (Typ Dashboard) oder manuell als JavaScript-Modul (Dashboard-Ressource).
  * Alle Symbole sind eingebettet; Bildwert "ef:<name>" = eingebautes Symbol, sonst Pfad/URL.
  */
-const EF_VERSION = '2.14.1';
+const EF_VERSION = '2.14.2';
 
 // ICONS-START (automatisch erzeugt von tools/embed_icons.py)
 const EF_ICONS = {
@@ -954,14 +954,14 @@ class EnergieflussCard extends HTMLElement {
         .arr { flex:none; width:clamp(10px, calc(var(--ic) * .26), 22px); height:calc(var(--ic) * .96); display:flex; align-items:center;
                justify-content:center; font-size:clamp(10px, calc(var(--ic) * .24), 20px); color:var(--secondary-text-color); }
         /* alle 5 aktiv: etwas kleiner */
-        .mini-items.five { --ic:clamp(38px, calc(100cqw / 5 * 0.4), 80px); }
+        .mini-items.five { --ic:clamp(40px, calc(100cqw / 5 * 0.6), 84px); }
         .mini .fchev { position:static; flex:none; }
         ha-card.closed .fchev svg { transform:rotate(180deg); }
         .empty { grid-column:1/-1; font-size:13px; color:var(--secondary-text-color); padding:4px 6px 8px; }
       </style>
       <ha-card class="${this._flowOpen ? '' : 'closed'} ${c.collapsed_consumers === 'hide' ? 'hide-cons' : ''}">
         ${c.title ? `<div class="title">${efEsc(c.title)}</div>` : ''}
-        ${c.flow_collapsible ? `<div class="mini"><div class="mini-items"></div><span class="fchev" title="Aufklappen"><svg viewBox="0 0 24 24"><path d="M7 14l5-5 5 5z" fill="currentColor"/></svg></span></div>` : ''}
+        ${c.flow_collapsible ? `<div class="mini"><div class="mini-items${c.wallbox.entity && c.wallbox.mode !== 'never' ? ' five' : ''}" style="--n:${c.wallbox.entity && c.wallbox.mode !== 'never' ? 5 : 4}"></div><span class="fchev" title="Aufklappen"><svg viewBox="0 0 24 24"><path d="M7 14l5-5 5 5z" fill="currentColor"/></svg></span></div>` : ''}
         <div class="flow${c.flow_collapsible ? ' coll' : ''}">
           ${c.flow_collapsible ? `<span class="fchev" title="Zuklappen"><svg viewBox="0 0 24 24"><path d="M7 14l5-5 5 5z" fill="currentColor"/></svg></span>` : ''}
           <svg class="lines" viewBox="0 0 400 ${lay.H}">${lines}</svg>
@@ -1524,7 +1524,7 @@ class EnergieflussCard extends HTMLElement {
       const mh = parts.join('');
       if (mh !== this._miniKey) {
         const mi = r.querySelector('.mini-items');
-        mi.innerHTML = mh; mi.classList.toggle('five', it.length >= 5); mi.style.setProperty('--n', it.length); this._miniKey = mh;
+        mi.innerHTML = mh; this._miniKey = mh;
       }
     }
 

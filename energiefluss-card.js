@@ -4,7 +4,7 @@
  * Installation über HACS (Typ Dashboard) oder manuell als JavaScript-Modul (Dashboard-Ressource).
  * Alle Symbole sind eingebettet; Bildwert "ef:<name>" = eingebautes Symbol, sonst Pfad/URL.
  */
-const EF_VERSION = '2.14.0';
+const EF_VERSION = '2.14.1';
 
 // ICONS-START (automatisch erzeugt von tools/embed_icons.py)
 const EF_ICONS = {
@@ -937,26 +937,24 @@ class EnergieflussCard extends HTMLElement {
         ha-card.closed .mini { display:flex; }
         ha-card.closed.hide-cons .cons { display:none; }
         /* Reihenfolge Netz, PV, Akku, Haus, Wallbox; Symbol oben, Wert darunter, Zusatzwert hochkant rechts am Symbol */
-        .mini-items { flex:1; display:flex; align-items:flex-start; min-width:0; }
+        /* Größe wächst mit freiem Platz: Symbolgröße aus Kartenbreite je Element (--n = Anzahl aktiver Elemente) */
+        .mini-items { flex:1; display:flex; align-items:flex-start; min-width:0; container-type:inline-size; --n:4;
+                      --ic:clamp(48px, calc(100cqw / var(--n) * 0.42), 96px); }
         .mi { flex:1 1 0; display:flex; flex-direction:column; align-items:center; gap:1px; text-align:center; cursor:pointer; min-width:0;
               user-select:none; -webkit-tap-highlight-color:transparent; }
-        .mi .pic { display:flex; align-items:center; justify-content:center; height:46px; }
-        .mi img { width:48px; height:48px; object-fit:contain; flex:none; }
-        .mi img.frei { width:40px; height:40px; }
-        .mi svg.mono { width:28px; height:28px; flex:none; }
-        .mi .pic { position:relative; }
-        .mi .side { position:absolute; top:-1px; right:-16px; font-size:10.5px; line-height:1; white-space:nowrap;
-                    color:var(--secondary-text-color); }
-        .mi .mv { font-size:13.5px; font-weight:500; white-space:nowrap; color:var(--primary-text-color); line-height:1.25; }
+        .mi .pic { position:relative; display:flex; align-items:center; justify-content:center; height:calc(var(--ic) * .96); }
+        .mi img { width:var(--ic); height:var(--ic); object-fit:contain; flex:none; }
+        .mi img.frei { width:calc(var(--ic) * .84); height:calc(var(--ic) * .84); }
+        .mi svg.mono { width:calc(var(--ic) * .58); height:calc(var(--ic) * .58); flex:none; }
+        .mi .side { position:absolute; top:-1px; left:calc(50% + var(--ic) * .34); font-size:clamp(10.5px, calc(var(--ic) * .2), 13px); line-height:1;
+                    white-space:nowrap; color:var(--secondary-text-color); }
+        .mi .mv { font-size:clamp(13.5px, calc(var(--ic) * .26), 18px); font-weight:500; white-space:nowrap; color:var(--primary-text-color);
+                  line-height:1.25; font-variant-numeric:tabular-nums; }
         /* Flussrichtung zwischen den Elementen */
-        .arr { flex:none; width:10px; height:46px; display:flex; align-items:center; justify-content:center; font-size:9px;
-               color:var(--secondary-text-color); }
+        .arr { flex:none; width:clamp(10px, calc(var(--ic) * .26), 22px); height:calc(var(--ic) * .96); display:flex; align-items:center;
+               justify-content:center; font-size:clamp(10px, calc(var(--ic) * .24), 20px); color:var(--secondary-text-color); }
         /* alle 5 aktiv: etwas kleiner */
-        .mini-items.five .mi .pic { height:40px; }
-        .mini-items.five .mi img { width:40px; height:40px; }
-        .mini-items.five .mi img.frei { width:34px; height:34px; }
-        .mini-items.five .mi .mv { font-size:12.5px; }
-        .mini-items.five .arr { height:40px; width:8px; }
+        .mini-items.five { --ic:clamp(38px, calc(100cqw / 5 * 0.4), 80px); }
         .mini .fchev { position:static; flex:none; }
         ha-card.closed .fchev svg { transform:rotate(180deg); }
         .empty { grid-column:1/-1; font-size:13px; color:var(--secondary-text-color); padding:4px 6px 8px; }
@@ -1526,7 +1524,7 @@ class EnergieflussCard extends HTMLElement {
       const mh = parts.join('');
       if (mh !== this._miniKey) {
         const mi = r.querySelector('.mini-items');
-        mi.innerHTML = mh; mi.classList.toggle('five', it.length >= 5); this._miniKey = mh;
+        mi.innerHTML = mh; mi.classList.toggle('five', it.length >= 5); mi.style.setProperty('--n', it.length); this._miniKey = mh;
       }
     }
 

@@ -4,7 +4,7 @@
  * Installation über HACS (Typ Dashboard) oder manuell als JavaScript-Modul (Dashboard-Ressource).
  * Alle Symbole sind eingebettet; Bildwert "ef:<name>" = eingebautes Symbol, sonst Pfad/URL.
  */
-const EF_VERSION = '2.13.0';
+const EF_VERSION = '2.14.0';
 
 // ICONS-START (automatisch erzeugt von tools/embed_icons.py)
 const EF_ICONS = {
@@ -615,6 +615,11 @@ const EF_DEFAULTS = {
     plan_active_entity: '', plan_end_entity: '',
     image: 'ef:wallbox', color: '#FFCC99'
   },
+  // Hauptbild auf-/zuklappbar; zugeklappt: eine Zeile mit den aktiven Elementen
+  flow_collapsible: true,
+  flow_start: 'open',            // open/closed: Standard für Geräte ohne gemerkten Zustand
+  flow_remember: true,
+  collapsed_consumers: 'keep',   // keep = Verbraucherliste bleibt, hide = zugeklappt ausblenden
   consumers_title: 'Verbraucher',
   consumers_open: false,
   consumers_remember: true,
@@ -729,6 +734,8 @@ class EnergieflussCard extends HTMLElement {
     this._raf = null;
     this._last = null;
     this._open = null;
+    this._flowOpen = null;
+    this._miniKey = '';
     this._consKey = '';
   }
 
@@ -747,6 +754,13 @@ class EnergieflussCard extends HTMLElement {
       const saved = this._config.consumers_remember ? this._loadOpen() : null;
       this._open = saved === null ? !!this._config.consumers_open : saved;
     }
+    if (this._flowOpen === null) {
+      // Hauptbild: gemerkter Zustand dieses Geräts, sonst Standard aus der Konfiguration
+      const fs = this._config.flow_remember ? this._loadOpen('flow') : null;
+      this._flowOpen = fs === null ? this._config.flow_start !== 'closed' : fs;
+    }
+    if (!this._config.flow_collapsible) this._flowOpen = true;
+    this._miniKey = '';
     this._consKey = '';
     this._build();
     if (this._hass) this._update();
@@ -755,20 +769,20 @@ class EnergieflussCard extends HTMLElement {
   // Auf-/Zugeklappt je Gerät: liegt im lokalen Speicher des Browsers bzw. der Companion-App.
   // Schlüssel je Karte (storage_key, sonst Titel der Verbraucherliste), bewusst ohne Adresse der Seite:
   // Die Adresse kann beim Start der App eine andere sein als später (z. B. Dashboard ohne Ansicht).
-  _openKey() {
+  _openKey(part) {
     const c = this._config || {};
-    return 'energiefluss-card:open:' + (c.storage_key || c.consumers_title || '');
+    return 'energiefluss-card:' + (part === 'flow' ? 'flow' : 'open') + ':' + (c.storage_key || c.consumers_title || '');
   }
 
-  _loadOpen() {
+  _loadOpen(part) {
     try {
-      const v = localStorage.getItem(this._openKey());
+      const v = localStorage.getItem(this._openKey(part));
       return v === null ? null : v === '1';
     } catch (e) { return null; }
   }
 
-  _saveOpen(open) {
-    try { localStorage.setItem(this._openKey(), open ? '1' : '0'); } catch (e) { /* Speicher nicht verfügbar */ }
+  _saveOpen(open, part) {
+    try { localStorage.setItem(this._openKey(part), open ? '1' : '0'); } catch (e) { /* Speicher nicht verfügbar */ }
   }
 
   set hass(hass) {
@@ -910,11 +924,48 @@ class EnergieflussCard extends HTMLElement {
         .cons.cols-4 .ci ha-icon { --mdc-icon-size:26px; margin:-4px -1px; }
         .cons.cols-4 .ci svg.mono { width:26px; height:26px; margin:-4px -1px; }
         .cons.cols-4 .ci .n { font-size:11.5px; } .cons.cols-4 .ci .w { font-size:11px; }
+        /* Hauptbild zugeklappt: eine Zeile */
+        /* Auf-/Zuklappen: eigene runde Schaltfläche, klar getrennt von Autarkie/Werten */
+        .fchev { position:absolute; top:2px; right:6px; width:28px; height:28px; display:flex; align-items:center;
+                 justify-content:center; color:var(--secondary-text-color);
+                 cursor:pointer; z-index:3; -webkit-tap-highlight-color:transparent; user-select:none; }
+        .fchev svg { width:22px; height:22px; transition:transform .2s; }
+        .flow.coll .autarky { right:46px; top:9px; }
+        .flow.coll .elink { top:9px; }
+        .mini { display:none; align-items:center; gap:4px; padding:6px 2px 6px 4px; min-height:56px; }
+        ha-card.closed .flow { display:none; }
+        ha-card.closed .mini { display:flex; }
+        ha-card.closed.hide-cons .cons { display:none; }
+        /* Reihenfolge Netz, PV, Akku, Haus, Wallbox; Symbol oben, Wert darunter, Zusatzwert hochkant rechts am Symbol */
+        .mini-items { flex:1; display:flex; align-items:flex-start; min-width:0; }
+        .mi { flex:1 1 0; display:flex; flex-direction:column; align-items:center; gap:1px; text-align:center; cursor:pointer; min-width:0;
+              user-select:none; -webkit-tap-highlight-color:transparent; }
+        .mi .pic { display:flex; align-items:center; justify-content:center; height:46px; }
+        .mi img { width:48px; height:48px; object-fit:contain; flex:none; }
+        .mi img.frei { width:40px; height:40px; }
+        .mi svg.mono { width:28px; height:28px; flex:none; }
+        .mi .pic { position:relative; }
+        .mi .side { position:absolute; top:-1px; right:-16px; font-size:10.5px; line-height:1; white-space:nowrap;
+                    color:var(--secondary-text-color); }
+        .mi .mv { font-size:13.5px; font-weight:500; white-space:nowrap; color:var(--primary-text-color); line-height:1.25; }
+        /* Flussrichtung zwischen den Elementen */
+        .arr { flex:none; width:10px; height:46px; display:flex; align-items:center; justify-content:center; font-size:9px;
+               color:var(--secondary-text-color); }
+        /* alle 5 aktiv: etwas kleiner */
+        .mini-items.five .mi .pic { height:40px; }
+        .mini-items.five .mi img { width:40px; height:40px; }
+        .mini-items.five .mi img.frei { width:34px; height:34px; }
+        .mini-items.five .mi .mv { font-size:12.5px; }
+        .mini-items.five .arr { height:40px; width:8px; }
+        .mini .fchev { position:static; flex:none; }
+        ha-card.closed .fchev svg { transform:rotate(180deg); }
         .empty { grid-column:1/-1; font-size:13px; color:var(--secondary-text-color); padding:4px 6px 8px; }
       </style>
-      <ha-card>
+      <ha-card class="${this._flowOpen ? '' : 'closed'} ${c.collapsed_consumers === 'hide' ? 'hide-cons' : ''}">
         ${c.title ? `<div class="title">${efEsc(c.title)}</div>` : ''}
-        <div class="flow">
+        ${c.flow_collapsible ? `<div class="mini"><div class="mini-items"></div><span class="fchev" title="Aufklappen"><svg viewBox="0 0 24 24"><path d="M7 14l5-5 5 5z" fill="currentColor"/></svg></span></div>` : ''}
+        <div class="flow${c.flow_collapsible ? ' coll' : ''}">
+          ${c.flow_collapsible ? `<span class="fchev" title="Zuklappen"><svg viewBox="0 0 24 24"><path d="M7 14l5-5 5 5z" fill="currentColor"/></svg></span>` : ''}
           <svg class="lines" viewBox="0 0 400 ${lay.H}">${lines}</svg>
           <div class="autarky"></div>
           ${c.energy_link && c.energy_link !== 'off' ? `<a class="elink" title="Energie-Dashboard öffnen">Energie &#8250;</a>` : ''}
@@ -933,6 +984,18 @@ class EnergieflussCard extends HTMLElement {
       this._open = !this._open;
       this.shadowRoot.querySelector('.cons').classList.toggle('open', this._open);
       if (this._config.consumers_remember) this._saveOpen(this._open);
+    });
+    // Hauptbild auf-/zuklappen (beide Pfeile schalten um)
+    this.shadowRoot.querySelectorAll('.fchev').forEach((ch) => ch.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this._flowOpen = !this._flowOpen;
+      this.shadowRoot.querySelector('ha-card').classList.toggle('closed', !this._flowOpen);
+      if (this._config.flow_remember) this._saveOpen(this._flowOpen, 'flow');
+    }));
+    const mini = this.shadowRoot.querySelector('.mini-items');
+    if (mini) this._bindGestures(mini, (e) => {
+      const el = e.target.closest('.mi');
+      return el ? this._actionCfg('node', el.dataset.node) : null;
     });
     const body = this.shadowRoot.querySelector('.cons-body');
     if (body) this._bindGestures(body, (e) => {
@@ -1359,12 +1422,12 @@ class EnergieflussCard extends HTMLElement {
     const s1 = this._fmtState(c.grid.secondary_entity), s2 = this._fmtState(c.grid.secondary_entity_2);
     this._setNode('grid', this._fmtW(gridNet), Math.abs(gridNet) < c.threshold,
       `<span style="color:${gCol || 'inherit'}">${efEsc(gTxt)}</span>`,
-      (s1 || s2) ? `heute ${s2 ? `<span style="color:${c.grid.color_export};opacity:.75">&#8592;&#8239;${efEsc(s1 ? s2.replace(/ kWh$/, '') : s2)}</span>` : ''}${s1 && s2 ? ' &nbsp;' : ''}${s1 ? `<span style="color:${c.grid.color_import};opacity:.75">&#8594;&#8239;${efEsc(s1)}</span>` : ''}` : '', true);
+      (s1 || s2) ? `heute ${s2 ? `<span style="color:${c.grid.color_export};opacity:.75">&#9664;&#8239;${efEsc(s1 ? s2.replace(/ kWh$/, '') : s2)}</span>` : ''}${s1 && s2 ? ' &nbsp;' : ''}${s1 ? `<span style="color:${c.grid.color_import};opacity:.75">&#9654;&#8239;${efEsc(s1)}</span>` : ''}` : '', true);
     if (fis.length && (c.grid.show_feed_in || c.grid.show_total)) {
       const ng = r.getElementById('n-grid'), sp = (t) => `<span style="color:${c.grid.color_export};opacity:.85">${t}</span>`;
       const tot = exp + fi - imp;
       ng.querySelector('.sub3').innerHTML = c.grid.show_feed_in ? sp(`Volleinspeisung ${this._fmtW(fi)}`) : '';
-      ng.querySelector('.sub4').innerHTML = c.grid.show_total ? sp(`gesamt ${tot >= 0 ? '&#8592;' : '&#8594;'}&#8239;${this._fmtW(tot)}`) : '';
+      ng.querySelector('.sub4').innerHTML = c.grid.show_total ? sp(`gesamt ${tot >= 0 ? '&#9664;' : '&#9654;'}&#8239;${this._fmtW(tot)}`) : '';
     }
     // Akku
     // Ladestand: nach Kapazität gewichtet; Restlaufzeit aus nutzbarer Energie aller Akkus
@@ -1434,6 +1497,38 @@ class EnergieflussCard extends HTMLElement {
       if (a === null) a = home > 0 ? Math.round((1 - Math.min(f.grid_home, home) / home) * 100) : 100;
       aut.textContent = `${label} ${a} %`;
     } else aut.textContent = '';
+
+    // Zugeklappte Zeile: nur aktive Elemente, gleiche Symbole wie im Hauptbild
+    if (c.flow_collapsible) {
+      const st = c.icon_style, it = [];
+      // bal = Leistung, die das Element in die Zeile abgibt (+) bzw. aufnimmt (-); daraus die Flussrichtung zwischen Nachbarn
+      const add = (key, n, val, side, col, bal) => it.push({ key, bal, html: `<div class="mi" data-node="${key}"><div class="pic">${efPic(n.image, st, n.color || (key === 'grid' ? '#FF9999' : ''))}${side ? `<span class="side">${side}</span>` : ''}</div><div class="mv"${col ? ` style="color:${col}"` : ''}>${val}</div></div>` });
+      if (Math.abs(gridNet) >= c.threshold) add('grid', c.grid, this._fmtW(gridNet), '', gridNet > 0 ? c.grid.color_import : c.grid.color_export, gridNet);
+      if (pv >= c.threshold) add('pv', c.pv, this._fmtW(pv), '', '', pv);
+      if (bw >= c.threshold) add('battery', c.battery, this._fmtW(bw), capSum > 0 ? `${Math.round(soc)} %` : '', '', bd - bc);
+      add('home', c.home, this._fmtW(home), '', '', -home);
+      if (wbVisible && wb >= c.threshold) {
+        const ws = c.wallbox.soc_entity ? parseFloat(this._hass.states[c.wallbox.soc_entity]?.state) : NaN;
+        add('wallbox', c.wallbox, this._fmtW(wb), isNaN(ws) ? '' : `${Math.round(ws)} %`, '', -wb);
+      }
+      // Dreieck zwischen zwei Elementen: Summe links davon > 0 -> Strom fließt nach rechts; zur Wallbox immer nach rechts (wird vom Haus versorgt)
+      let sum = 0;
+      const parts = it.map((x, i) => {
+        if (i === 0) { sum += x.bal; return x.html; }
+        const dir = x.key === 'wallbox' ? 1 : (Math.abs(sum) < c.threshold ? 0 : Math.sign(sum));
+        sum += x.bal;
+        // Farbe: rot = Netzbezug (nur direkt am Netz), grün = PV-/Akkustrom, sonst neutral
+        const fromGrid = it[i - 1].key === 'grid' && dir > 0;
+        const green = !fromGrid && (pv >= c.threshold || bd >= c.threshold);
+        const col = fromGrid ? c.grid.color_import : green ? c.grid.color_export : '';
+        return `<span class="arr"${col ? ` style="color:${col}"` : ''}>${dir > 0 ? '&#9654;' : dir < 0 ? '&#9664;' : ''}</span>` + x.html;
+      });
+      const mh = parts.join('');
+      if (mh !== this._miniKey) {
+        const mi = r.querySelector('.mini-items');
+        mi.innerHTML = mh; mi.classList.toggle('five', it.length >= 5); this._miniKey = mh;
+      }
+    }
 
     this._updateConsumers();
   }
@@ -1510,6 +1605,8 @@ const EF_LABELS = {
   priority_entity: 'Hausakku hat Vorrang bis (%)', charge_target_soc: 'Ladeziel (%)', forecast_entity: 'PV-Prognose Resttag heute (optional, kWh)',
   unit: 'Einheit des Sensors', soc_label: 'Bezeichnung Fahrzeug', mode: 'Anzeigen', consumers_title: 'Überschrift',
   consumers_open: 'Standard: aufgeklappt (für Geräte ohne gemerkten Zustand)', consumers_remember: 'Auf-/Zugeklappt je Gerät merken', consumers_columns: 'Verbraucher nebeneinander', consumers_only_active: 'Nur aktive Verbraucher zeigen',
+  flow_collapsible: 'Hauptbild auf-/zuklappbar', flow_start: 'Standard (für Geräte ohne gemerkten Zustand)', flow_remember: 'Auf-/Zugeklappt je Gerät merken',
+  collapsed_consumers: 'Verbraucherliste im zugeklappten Zustand',
   icon: 'Symbol (wenn kein Bild)', threshold_c: 'Schwelle (ab hier aktiv)',
   tap_action: 'Tippen', hold_action: 'Halten', double_tap_action: 'Doppeltippen',
   show_breakdown: 'Einzelwerte anzeigen', show_feed_in: 'Volleinspeisung anzeigen', show_total: 'Summe aller Einspeisungen anzeigen',
@@ -1828,6 +1925,12 @@ const EF_SCHEMA = [
       { name: 'kilo_threshold', selector: { number: { min: 0, max: 100000, step: 100, mode: 'box', unit_of_measurement: 'W' } } },
       { name: 'decimals_kw', selector: { number: { min: 0, max: 3, step: 1, mode: 'box' } } }
     ] }
+  ] },
+  { type: 'expandable', name: '', flatten: true, title: 'Hauptbild auf-/zuklappen', schema: [
+    { name: 'flow_collapsible', selector: { boolean: {} } },
+    { name: 'flow_start', selector: { select: { options: [{ value: 'open', label: 'aufgeklappt' }, { value: 'closed', label: 'zugeklappt (eine Zeile)' }] } } },
+    { name: 'flow_remember', selector: { boolean: {} } },
+    { name: 'collapsed_consumers', selector: { select: { options: [{ value: 'keep', label: 'anzeigen' }, { value: 'hide', label: 'ausblenden' }] } } }
   ] },
   { type: 'expandable', name: 'pv', title: 'PV (Eigenverbrauch)', schema: [
     efSub('Sensoren', [{ name: 'entity', selector: S }, { name: 'secondary_entity', selector: S }, { name: 'show_breakdown', selector: { boolean: {} } }]),

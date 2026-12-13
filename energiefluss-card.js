@@ -4,7 +4,7 @@
  * Installation über HACS (Typ Dashboard) oder manuell als JavaScript-Modul (Dashboard-Ressource).
  * Alle Symbole sind eingebettet; Bildwert "ef:<name>" = eingebautes Symbol, sonst Pfad/URL.
  */
-const EF_VERSION = '2.15.0';
+const EF_VERSION = '2.15.1';
 
 // ICONS-START (automatisch erzeugt von tools/embed_icons.py)
 const EF_ICONS = {
@@ -957,13 +957,12 @@ class EnergieflussCard extends HTMLElement {
         .mi .mv { font-size:clamp(13.5px, calc(var(--ic) * .26), 18px); font-weight:500; white-space:nowrap; color:var(--primary-text-color);
                   line-height:1.25; font-variant-numeric:tabular-nums; }
         /* Flussrichtung zwischen den Elementen */
-        /* Fluss als laufende Dreiecke (wie die Punkte im Hauptbild), Tempo nach Leistung */
-        .arr { flex:none; width:clamp(16px, calc(var(--ic) * .4), 34px); height:calc(var(--ic) * .96); display:flex; align-items:center;
-               justify-content:center; color:var(--secondary-text-color); }
-        .arr svg { width:100%; height:auto; overflow:hidden; display:block;
-                   -webkit-mask-image:linear-gradient(90deg, transparent, #000 30%, #000 70%, transparent);
-                   mask-image:linear-gradient(90deg, transparent, #000 30%, #000 70%, transparent); }
-        .arr.rev svg { transform:scaleX(-1); }
+        /* Fluss zwischen den Symbolen: Linie mit laufenden Kreisen wie im Hauptbild, von Symbol zu Symbol (--k = Anzahl Elemente) */
+        .arr { flex:none; width:0; position:relative; height:calc(var(--ic) * .96); }
+        .arr svg { position:absolute; top:50%; left:50%; transform:translate(-50%, -50%); height:12px; overflow:visible; pointer-events:none;
+                   width:max(0px, calc(100cqw / var(--k) - var(--ic) * .92 - 8px)); }
+        .arr .mb { fill:none; opacity:.45; }
+        .arr .md { fill:none; stroke-linecap:round; }
         /* alle 5 aktiv: etwas kleiner */
         .mini-items.five { --ic:clamp(40px, calc(100cqw / 5 * 0.6), 84px); }
         .mini .fchev { position:static; flex:none; }
@@ -1523,8 +1522,10 @@ class EnergieflussCard extends HTMLElement {
         const ws = c.wallbox.soc_entity ? parseFloat(this._hass.states[c.wallbox.soc_entity]?.state) : NaN;
         add('wallbox', c.wallbox, this._fmtW(wb), isNaN(ws) ? '' : `${Math.round(ws)} %`, '', -wb);
       }
-      // Dreiecke zwischen zwei Elementen: Summe links davon > 0 -> Strom fließt nach rechts; zur Wallbox immer nach rechts (wird vom Haus versorgt)
-      // Struktur (Elemente, Richtung, Farbe) nur bei Änderung neu aufbauen, Werte sonst direkt setzen (nichts zappelt, Lauf bleibt flüssig)
+      // Fluss zwischen zwei Elementen: Summe links davon > 0 -> Strom fließt nach rechts; zur Wallbox immer nach rechts (wird vom Haus versorgt).
+      // Farbe wie im Hauptbild nach Quelle: Netzbezug/Einspeisung, sonst die nächste liefernde Quelle stromaufwärts (PV, Akku), zur Wallbox Wallbox-Farbe.
+      // Struktur nur bei Änderung neu aufbauen, Werte sonst direkt setzen (nichts zappelt, Lauf bleibt flüssig)
+      const srcCol = { pv: c.pv.color, battery: c.battery.color };
       let sum = 0;
       const sp = {}, arrs = [];
       it.forEach((x, i) => {
@@ -1532,24 +1533,34 @@ class EnergieflussCard extends HTMLElement {
         const dir = x.key === 'wallbox' ? 1 : (Math.abs(sum) < c.threshold ? 0 : Math.sign(sum));
         const p = x.key === 'wallbox' ? wb : Math.abs(sum);
         sum += x.bal;
-        // Farbe: rot = Netzbezug (nur direkt am Netz), grün = PV-/Akkustrom, sonst neutral
-        const fromGrid = it[i - 1].key === 'grid' && dir > 0;
-        const green = !fromGrid && (pv >= c.threshold || bd >= c.threshold);
-        const col = dir ? (fromGrid ? c.grid.color_import : green ? c.grid.color_export : '') : '';
-        const id = it[i - 1].key + '-' + x.key;
-        if (dir) sp[id] = this._speed(p) * 0.8;
+        const a = it[i - 1], up = dir > 0 ? a : x, down = dir > 0 ? x : a;
+        let col = '';
+        if (x.key === 'wallbox') col = c.wallbox.color;
+        else if (up.key === 'grid') col = c.grid.color_import;
+        else if (down.key === 'grid') col = c.grid.color_export;
+        else if (dir) {
+          // stromaufwärts die nächste Quelle suchen, die tatsächlich liefert
+          const idx = it.indexOf(up);
+          for (let j = idx; j >= 0 && j < it.length; j -= dir) {
+            if (it[j].bal >= c.threshold) { col = it[j].key === 'grid' ? c.grid.color_import : (srcCol[it[j].key] || ''); break; }
+          }
+          if (!col) col = srcCol[up.key] || c.pv.color;
+        }
+        const id = a.key + '-' + x.key;
+        if (dir) sp[id] = this._speed(p);
         arrs.push({ id, dir, col });
       });
       const struct = it.map((x) => x.key + (x.side ? '+' : '')).join(',') + '|' + arrs.map((a) => a.id + a.dir + a.col).join(',');
       const mi = r.querySelector('.mini-items');
       if (struct !== this._miniKey) {
-        const tri = Array.from({ length: 5 }, (_, k) => `<path d="M${k * 8} 1.5l5 3-5 3z"/>`).join('');
+        mi.style.setProperty('--k', it.length);
         mi.innerHTML = it.map((x, i) => {
           const a = arrs[i - 1];
-          const arr = !a ? '' : `<span class="arr${a.dir < 0 ? ' rev' : ''}"${a.col ? ` style="color:${a.col}"` : ''}>${a.dir ? `<svg viewBox="0 0 24 9"><g data-a="${a.id}" fill="currentColor">${tri}</g></svg>` : ''}</span>`;
+          const [x1, x2] = a && a.dir < 0 ? ['100%', '0%'] : ['0%', '100%'];
+          const arr = !a ? '' : `<span class="arr">${a.dir ? `<svg><line class="mb" x1="${x1}" x2="${x2}" y1="50%" y2="50%" stroke="${a.col}"/><line class="md" data-a="${a.id}" x1="${x1}" x2="${x2}" y1="50%" y2="50%" stroke="${a.col}"/></svg>` : ''}</span>`;
           return arr + x.html;
         }).join('');
-        this._miniKey = struct;
+        this._miniKey = struct; this._miniU = 0;
       } else {
         it.forEach((x) => {
           const el = mi.querySelector(`.mi[data-node="${x.key}"]`);
@@ -1561,10 +1572,21 @@ class EnergieflussCard extends HTMLElement {
           if (sd && sd.textContent !== x.side) sd.textContent = x.side;
         });
       }
+      // Maßstab wie im Hauptbild (Linien dort in 400 Einheiten Kartenbreite): Strichstärke, Kreisabstand und Tempo gleich
+      this._miniScale();
       this._miniSp = sp;
     }
 
     this._updateConsumers();
+  }
+
+  _miniScale() {
+    const mi = this.shadowRoot.querySelector('.mini-items');
+    const u = (mi?.clientWidth || 0) / 400;
+    if (!u || Math.abs(u - (this._miniU || 0)) <= 0.01) return;
+    this._miniU = u;
+    mi.querySelectorAll('.arr .mb').forEach((l) => l.setAttribute('stroke-width', 2 * u));
+    mi.querySelectorAll('.arr .md').forEach((l) => { l.setAttribute('stroke-width', 6 * u); l.setAttribute('stroke-dasharray', `0 ${14 * u}`); });
   }
 
   _setNode(key, val, idle, sub, sub2, html) {
@@ -1614,11 +1636,12 @@ class EnergieflussCard extends HTMLElement {
         const el = r.getElementById('d-' + k);
         if (el) el.style.strokeDashoffset = this._offsets[k];
       }
-      // zugeklappte Zeile: laufende Dreiecke (Abstand 8 Einheiten)
+      // zugeklappte Zeile: laufende Kreise wie im Hauptbild
+      if (!this._flowOpen) this._miniScale();
       if (!this._flowOpen) for (const [k, sv] of Object.entries(this._miniSp)) {
-        this._miniOff[k] = ((this._miniOff[k] || 0) + sv * dt) % 8;
-        const g = r.querySelector(`g[data-a="${k}"]`);
-        if (g) g.setAttribute('transform', `translate(${(this._miniOff[k] - 8).toFixed(2)} 0)`);
+        this._miniOff[k] = ((this._miniOff[k] || 0) - sv * dt) % 28;
+        const l = r.querySelector(`line[data-a="${k}"]`);
+        if (l) l.style.strokeDashoffset = this._miniOff[k] * (this._miniU || 1);
       }
       this._raf = requestAnimationFrame(step);
     };

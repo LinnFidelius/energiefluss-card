@@ -4,7 +4,7 @@
  * Installation über HACS (Typ Dashboard) oder manuell als JavaScript-Modul (Dashboard-Ressource).
  * Alle Symbole sind eingebettet; Bildwert "ef:<name>" = eingebautes Symbol, sonst Pfad/URL.
  */
-const EF_VERSION = '2.14.2';
+const EF_VERSION = '2.15.0';
 
 // ICONS-START (automatisch erzeugt von tools/embed_icons.py)
 const EF_ICONS = {
@@ -735,7 +735,7 @@ class EnergieflussCard extends HTMLElement {
     this._last = null;
     this._open = null;
     this._flowOpen = null;
-    this._miniKey = '';
+    this._miniKey = ''; this._miniSp = {}; this._miniOff = {};
     this._consKey = '';
   }
 
@@ -760,7 +760,7 @@ class EnergieflussCard extends HTMLElement {
       this._flowOpen = fs === null ? this._config.flow_start !== 'closed' : fs;
     }
     if (!this._config.flow_collapsible) this._flowOpen = true;
-    this._miniKey = '';
+    this._miniKey = ''; this._miniSp = {}; this._miniOff = {};
     this._consKey = '';
     this._build();
     if (this._hass) this._update();
@@ -895,11 +895,14 @@ class EnergieflussCard extends HTMLElement {
         .elink:hover { opacity:1; }
         .autarky { position:absolute; top:1%; right:2%; font-size:12px; color:var(--secondary-text-color); }
         .cons { margin:4px 8px 8px; border-top:1px solid var(--divider-color, rgba(127,127,127,.25)); }
-        .cons-head { display:flex; align-items:center; justify-content:space-between; padding:10px 6px; cursor:pointer;
+        .cons-head { display:flex; align-items:center; justify-content:space-between; padding:10px 0 10px 6px; cursor:pointer;
                      font-size:14px; color:var(--primary-text-color); user-select:none; -webkit-tap-highlight-color:transparent; }
         .cons-head .info { color:var(--secondary-text-color); font-size:13px; margin-left:6px; }
-        .chev { transition:transform .2s; font-size:18px; color:var(--secondary-text-color); }
-        .cons.open .chev { transform:rotate(90deg); }
+        /* Klapp-Dreieck: gleiches Symbol wie beim Hauptbild (Spitze oben = zuklappen, unten = aufklappen) */
+        .chev { width:28px; height:28px; margin:-6px -2px -6px 0; display:flex; align-items:center; justify-content:center; flex:none;
+                color:var(--secondary-text-color); }
+        .chev svg { width:22px; height:22px; transition:transform .2s; transform:rotate(180deg); }
+        .cons.open .chev svg { transform:none; }
         .cons-body { display:none; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; padding:0 4px 4px; }
         .cons.open .cons-body { display:grid; }
         .ci { display:flex; align-items:center; gap:8px; padding:8px 10px; border-radius:10px; cursor:pointer;
@@ -932,7 +935,10 @@ class EnergieflussCard extends HTMLElement {
         .fchev svg { width:22px; height:22px; transition:transform .2s; }
         .flow.coll .autarky { right:46px; top:9px; }
         .flow.coll .elink { top:9px; }
-        .mini { display:none; align-items:center; gap:4px; padding:6px 2px 6px 4px; min-height:56px; }
+        .mini { display:none; align-items:center; gap:4px; padding:6px 6px 6px 4px; min-height:56px; }
+        /* Klick auf freie Kartenfläche klappt auf/zu (Symbole behalten ihre Aktion) */
+        .flow.coll, .mini { cursor:pointer; -webkit-tap-highlight-color:transparent; }
+        .mi .pic, .mi .mv { cursor:pointer; }
         ha-card.closed .flow { display:none; }
         ha-card.closed .mini { display:flex; }
         ha-card.closed.hide-cons .cons { display:none; }
@@ -951,8 +957,13 @@ class EnergieflussCard extends HTMLElement {
         .mi .mv { font-size:clamp(13.5px, calc(var(--ic) * .26), 18px); font-weight:500; white-space:nowrap; color:var(--primary-text-color);
                   line-height:1.25; font-variant-numeric:tabular-nums; }
         /* Flussrichtung zwischen den Elementen */
-        .arr { flex:none; width:clamp(10px, calc(var(--ic) * .26), 22px); height:calc(var(--ic) * .96); display:flex; align-items:center;
-               justify-content:center; font-size:clamp(10px, calc(var(--ic) * .24), 20px); color:var(--secondary-text-color); }
+        /* Fluss als laufende Dreiecke (wie die Punkte im Hauptbild), Tempo nach Leistung */
+        .arr { flex:none; width:clamp(16px, calc(var(--ic) * .4), 34px); height:calc(var(--ic) * .96); display:flex; align-items:center;
+               justify-content:center; color:var(--secondary-text-color); }
+        .arr svg { width:100%; height:auto; overflow:hidden; display:block;
+                   -webkit-mask-image:linear-gradient(90deg, transparent, #000 30%, #000 70%, transparent);
+                   mask-image:linear-gradient(90deg, transparent, #000 30%, #000 70%, transparent); }
+        .arr.rev svg { transform:scaleX(-1); }
         /* alle 5 aktiv: etwas kleiner */
         .mini-items.five { --ic:clamp(40px, calc(100cqw / 5 * 0.6), 84px); }
         .mini .fchev { position:static; flex:none; }
@@ -970,7 +981,7 @@ class EnergieflussCard extends HTMLElement {
           ${fiNodes}${node('pv', 50, 12.6)}${node('grid', 15, 142.8 + lay.d)}${node('battery', lay.battX / 4, 142.8 + lay.d, c.battery, lay.battW)}${node('home', 50, 268.8 + lay.d)}${node('wallbox', 85, 277.2 + lay.d)}
         </div>
         ${c.consumers.length ? `<div class="cons ${this._open ? 'open' : ''} ${['mono', 'mdi'].includes(c.consumers_icon_style === 'same' ? c.icon_style : c.consumers_icon_style) ? 'compact' : ''} ${['2', '3', '4'].includes(String(c.consumers_columns)) ? 'cols-' + c.consumers_columns : ''}">
-          <div class="cons-head"><span><span class="ct">${efEsc(c.consumers_title)}</span><span class="info"></span></span><span class="chev">&#8250;</span></div>
+          <div class="cons-head"><span><span class="ct">${efEsc(c.consumers_title)}</span><span class="info"></span></span><span class="chev"><svg viewBox="0 0 24 24"><path d="M7 14l5-5 5 5z" fill="currentColor"/></svg></span></div>
           <div class="cons-body"></div></div>` : ''}
       </ha-card>`;
 
@@ -983,17 +994,20 @@ class EnergieflussCard extends HTMLElement {
       this.shadowRoot.querySelector('.cons').classList.toggle('open', this._open);
       if (this._config.consumers_remember) this._saveOpen(this._open);
     });
-    // Hauptbild auf-/zuklappen (beide Pfeile schalten um)
-    this.shadowRoot.querySelectorAll('.fchev').forEach((ch) => ch.addEventListener('click', (ev) => {
-      ev.stopPropagation();
+    // Hauptbild auf-/zuklappen: Klapp-Dreieck oder Klick auf freie Fläche von Hauptbild bzw. Zeile;
+    // Symbole (mit Wert), Energie-Link und Verbraucherliste behalten ihre eigene Aktion
+    const card = this.shadowRoot.querySelector('ha-card');
+    if (c.flow_collapsible) card.addEventListener('click', (ev) => {
+      const t = ev.target;
+      if (!t.closest('.flow, .mini') || t.closest('.node, .mi .pic, .mi .mv, .elink')) return;
       this._flowOpen = !this._flowOpen;
-      this.shadowRoot.querySelector('ha-card').classList.toggle('closed', !this._flowOpen);
+      card.classList.toggle('closed', !this._flowOpen);
       if (this._config.flow_remember) this._saveOpen(this._flowOpen, 'flow');
-    }));
+    });
     const mini = this.shadowRoot.querySelector('.mini-items');
     if (mini) this._bindGestures(mini, (e) => {
-      const el = e.target.closest('.mi');
-      return el ? this._actionCfg('node', el.dataset.node) : null;
+      const el = e.target.closest('.pic, .mv');
+      return el ? this._actionCfg('node', el.closest('.mi').dataset.node) : null;
     });
     const body = this.shadowRoot.querySelector('.cons-body');
     if (body) this._bindGestures(body, (e) => {
@@ -1500,7 +1514,7 @@ class EnergieflussCard extends HTMLElement {
     if (c.flow_collapsible) {
       const st = c.icon_style, it = [];
       // bal = Leistung, die das Element in die Zeile abgibt (+) bzw. aufnimmt (-); daraus die Flussrichtung zwischen Nachbarn
-      const add = (key, n, val, side, col, bal) => it.push({ key, bal, html: `<div class="mi" data-node="${key}"><div class="pic">${efPic(n.image, st, n.color || (key === 'grid' ? '#FF9999' : ''))}${side ? `<span class="side">${side}</span>` : ''}</div><div class="mv"${col ? ` style="color:${col}"` : ''}>${val}</div></div>` });
+      const add = (key, n, val, side, col, bal) => it.push({ key, bal, val, side, col, html: `<div class="mi" data-node="${key}"><div class="pic">${efPic(n.image, st, n.color || (key === 'grid' ? '#FF9999' : ''))}${side ? `<span class="side">${side}</span>` : ''}</div><div class="mv"${col ? ` style="color:${col}"` : ''}>${val}</div></div>` });
       if (Math.abs(gridNet) >= c.threshold) add('grid', c.grid, this._fmtW(gridNet), '', gridNet > 0 ? c.grid.color_import : c.grid.color_export, gridNet);
       if (pv >= c.threshold) add('pv', c.pv, this._fmtW(pv), '', '', pv);
       if (bw >= c.threshold) add('battery', c.battery, this._fmtW(bw), capSum > 0 ? `${Math.round(soc)} %` : '', '', bd - bc);
@@ -1509,23 +1523,45 @@ class EnergieflussCard extends HTMLElement {
         const ws = c.wallbox.soc_entity ? parseFloat(this._hass.states[c.wallbox.soc_entity]?.state) : NaN;
         add('wallbox', c.wallbox, this._fmtW(wb), isNaN(ws) ? '' : `${Math.round(ws)} %`, '', -wb);
       }
-      // Dreieck zwischen zwei Elementen: Summe links davon > 0 -> Strom fließt nach rechts; zur Wallbox immer nach rechts (wird vom Haus versorgt)
+      // Dreiecke zwischen zwei Elementen: Summe links davon > 0 -> Strom fließt nach rechts; zur Wallbox immer nach rechts (wird vom Haus versorgt)
+      // Struktur (Elemente, Richtung, Farbe) nur bei Änderung neu aufbauen, Werte sonst direkt setzen (nichts zappelt, Lauf bleibt flüssig)
       let sum = 0;
-      const parts = it.map((x, i) => {
-        if (i === 0) { sum += x.bal; return x.html; }
+      const sp = {}, arrs = [];
+      it.forEach((x, i) => {
+        if (i === 0) { sum += x.bal; return; }
         const dir = x.key === 'wallbox' ? 1 : (Math.abs(sum) < c.threshold ? 0 : Math.sign(sum));
+        const p = x.key === 'wallbox' ? wb : Math.abs(sum);
         sum += x.bal;
         // Farbe: rot = Netzbezug (nur direkt am Netz), grün = PV-/Akkustrom, sonst neutral
         const fromGrid = it[i - 1].key === 'grid' && dir > 0;
         const green = !fromGrid && (pv >= c.threshold || bd >= c.threshold);
-        const col = fromGrid ? c.grid.color_import : green ? c.grid.color_export : '';
-        return `<span class="arr"${col ? ` style="color:${col}"` : ''}>${dir > 0 ? '&#9654;' : dir < 0 ? '&#9664;' : ''}</span>` + x.html;
+        const col = dir ? (fromGrid ? c.grid.color_import : green ? c.grid.color_export : '') : '';
+        const id = it[i - 1].key + '-' + x.key;
+        if (dir) sp[id] = this._speed(p) * 0.8;
+        arrs.push({ id, dir, col });
       });
-      const mh = parts.join('');
-      if (mh !== this._miniKey) {
-        const mi = r.querySelector('.mini-items');
-        mi.innerHTML = mh; this._miniKey = mh;
+      const struct = it.map((x) => x.key + (x.side ? '+' : '')).join(',') + '|' + arrs.map((a) => a.id + a.dir + a.col).join(',');
+      const mi = r.querySelector('.mini-items');
+      if (struct !== this._miniKey) {
+        const tri = Array.from({ length: 5 }, (_, k) => `<path d="M${k * 8} 1.5l5 3-5 3z"/>`).join('');
+        mi.innerHTML = it.map((x, i) => {
+          const a = arrs[i - 1];
+          const arr = !a ? '' : `<span class="arr${a.dir < 0 ? ' rev' : ''}"${a.col ? ` style="color:${a.col}"` : ''}>${a.dir ? `<svg viewBox="0 0 24 9"><g data-a="${a.id}" fill="currentColor">${tri}</g></svg>` : ''}</span>`;
+          return arr + x.html;
+        }).join('');
+        this._miniKey = struct;
+      } else {
+        it.forEach((x) => {
+          const el = mi.querySelector(`.mi[data-node="${x.key}"]`);
+          if (!el) return;
+          const v = el.querySelector('.mv');
+          if (v.textContent !== x.val) v.textContent = x.val;
+          if (v.style.color !== (x.col || '')) v.style.color = x.col || '';
+          const sd = el.querySelector('.side');
+          if (sd && sd.textContent !== x.side) sd.textContent = x.side;
+        });
       }
+      this._miniSp = sp;
     }
 
     this._updateConsumers();
@@ -1577,6 +1613,12 @@ class EnergieflussCard extends HTMLElement {
         this._offsets[k] = ((this._offsets[k] || 0) - s * dt) % 28;
         const el = r.getElementById('d-' + k);
         if (el) el.style.strokeDashoffset = this._offsets[k];
+      }
+      // zugeklappte Zeile: laufende Dreiecke (Abstand 8 Einheiten)
+      if (!this._flowOpen) for (const [k, sv] of Object.entries(this._miniSp)) {
+        this._miniOff[k] = ((this._miniOff[k] || 0) + sv * dt) % 8;
+        const g = r.querySelector(`g[data-a="${k}"]`);
+        if (g) g.setAttribute('transform', `translate(${(this._miniOff[k] - 8).toFixed(2)} 0)`);
       }
       this._raf = requestAnimationFrame(step);
     };

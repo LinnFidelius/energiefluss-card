@@ -4,7 +4,7 @@
  * Installation über HACS (Typ Dashboard) oder manuell als JavaScript-Modul (Dashboard-Ressource).
  * Alle Symbole sind eingebettet; Bildwert "ef:<name>" = eingebautes Symbol, sonst Pfad/URL.
  */
-const EF_VERSION = '2.15.1';
+const EF_VERSION = '2.16.0';
 
 // ICONS-START (automatisch erzeugt von tools/embed_icons.py)
 const EF_ICONS = {
@@ -927,6 +927,17 @@ class EnergieflussCard extends HTMLElement {
         .cons.cols-4 .ci ha-icon { --mdc-icon-size:26px; margin:-4px -1px; }
         .cons.cols-4 .ci svg.mono { width:26px; height:26px; margin:-4px -1px; }
         .cons.cols-4 .ci .n { font-size:11.5px; } .cons.cols-4 .ci .w { font-size:11px; }
+        /* automatisch, 3–4 aktive in einer Zeile: Symbol über dem Namen, damit Namen nicht abgeschnitten werden */
+        .cons.row1 .ci:not(.big) { flex-direction:column; align-items:stretch; text-align:center; gap:4px; padding:8px 4px 6px; }
+        .cons.row1 .ci:not(.big) img, .cons.row1 .ci:not(.big) ha-icon, .cons.row1 .ci:not(.big) svg.mono { margin:-4px auto 0; }
+        .cons.row1 .ci:not(.big) .n { white-space:normal; hyphens:auto; overflow-wrap:anywhere; line-height:1.2;
+          display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+        /* automatisch, 3 aktive: stärkster Verbraucher doppelt breit, in voller Größe */
+        .cons.cols-4 .ci.big { grid-column:span 2; padding:8px 10px; gap:8px; }
+        .cons.cols-4 .ci.big img { width:40px; height:40px; margin:-8px -5px; }
+        .cons.cols-4 .ci.big ha-icon { --mdc-icon-size:30px; margin:-4px -2px; }
+        .cons.cols-4 .ci.big svg.mono { width:30px; height:30px; margin:-4px -2px; }
+        .cons.cols-4 .ci.big .n { font-size:13px; } .cons.cols-4 .ci.big .w { font-size:12px; }
         /* Hauptbild zugeklappt: eine Zeile */
         /* Auf-/Zuklappen: eigene runde Schaltfläche, klar getrennt von Autarkie/Werten */
         .fchev { position:absolute; top:2px; right:6px; width:28px; height:28px; display:flex; align-items:center;
@@ -981,7 +992,7 @@ class EnergieflussCard extends HTMLElement {
         </div>
         ${c.consumers.length ? `<div class="cons ${this._open ? 'open' : ''} ${['mono', 'mdi'].includes(c.consumers_icon_style === 'same' ? c.icon_style : c.consumers_icon_style) ? 'compact' : ''} ${['2', '3', '4'].includes(String(c.consumers_columns)) ? 'cols-' + c.consumers_columns : ''}">
           <div class="cons-head"><span><span class="ct">${efEsc(c.consumers_title)}</span><span class="info"></span></span><span class="chev"><svg viewBox="0 0 24 24"><path d="M7 14l5-5 5 5z" fill="currentColor"/></svg></span></div>
-          <div class="cons-body"></div></div>` : ''}
+          <div class="cons-body" lang="de"></div></div>` : ''}
       </ha-card>`;
 
     this.shadowRoot.querySelectorAll('.node').forEach((el) => {
@@ -1616,11 +1627,30 @@ class EnergieflussCard extends HTMLElement {
         ? efPic(cs.image, st)
         : `<ha-icon icon="${efEsc(cs.icon || 'mdi:flash')}"></ha-icon>`;
       const name = cs.name || this._hass?.states[cs.entity]?.attributes?.friendly_name || cs.entity;
-      rows.push(`<div class="ci ${active ? '' : 'idle'}" data-idx="${i}">${pic}<div class="t"><div class="n">${efEsc(name)}</div><div class="w">${this._fmtW(w)}</div></div></div>`);
+      rows.push({ i, w, html: (big) => `<div class="ci ${active ? '' : 'idle'}${big ? ' big' : ''}" data-idx="${i}">${pic}<div class="t"><div class="n">${efEsc(name)}</div><div class="w">${this._fmtW(w)}</div></div></div>` });
     });
-    const html = rows.length ? rows.join('') : '<div class="empty">Gerade kein Verbraucher aktiv</div>';
+    // automatisch: 3 bis 4 Verbraucher in einer Zeile (4er-Raster), bei 3 der stärkste doppelt breit
+    const auto = !['2', '3', '4'].includes(String(c.consumers_columns));
+    const oneRow = auto && rows.length >= 3 && rows.length <= 4;
+    const big = oneRow && rows.length === 3 ? this._bigConsumer(rows) : -1;
+    const cons = r.querySelector('.cons');
+    if (auto && cons.classList.contains('row1') !== oneRow) { cons.classList.toggle('cols-4', oneRow); cons.classList.toggle('row1', oneRow); }
+    const html = rows.length ? rows.map((x) => x.html(x.i === big)).join('') : '<div class="empty">Gerade kein Verbraucher aktiv</div>';
     if (html !== this._consKey) { body.innerHTML = html; this._consKey = html; }
     r.querySelector('.cons-head .info').textContent = `· ${count} aktiv · ${this._fmtW(sum)}`;
+  }
+
+  // Stärkster Verbraucher mit Hysterese: Wechsel erst, wenn ein anderer 1 min lang mind. 20 % mehr zieht
+  _bigConsumer(rows) {
+    const now = Date.now();
+    const top = rows.reduce((a, b) => (b.w > a.w ? b : a));
+    const cur = rows.find((x) => x.i === this._bigIdx);
+    if (!cur) { this._bigIdx = top.i; this._bigSince = 0; return top.i; }
+    if (top.i !== cur.i && top.w > cur.w * 1.2) {
+      if (this._bigCand !== top.i) { this._bigCand = top.i; this._bigSince = now; }
+      else if (now - this._bigSince >= 60000) { this._bigIdx = top.i; this._bigCand = null; }
+    } else this._bigCand = null;
+    return this._bigIdx;
   }
 
   // ---------- Animation ----------
@@ -1692,6 +1722,10 @@ const EF_HINTS = {
   energy_link: 'Reiter des Energie-Dashboards, der sich öffnet. „Eigener Link“ nimmt jeden Dashboard-Pfad.',
   consumers_icon_style: 'Linie und HA-Symbol zeigen die Verbraucher kompakt in drei Spalten.'
 };
+// Erklärungen hinter dem antippbaren (i) neben der Bezeichnung
+const EF_INFO = {
+  consumers_columns: 'Automatisch: Bis 4 aktive Verbraucher stehen in einer Zeile; bei 3 bekommt der stärkste eine doppelt breite Kachel. Ab 5 Verbrauchern wie gewohnt in 2 Spalten (Linie und HA-Symbol: 3 Spalten).'
+};
 const efEl = (tag, cls, html) => {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -1718,7 +1752,16 @@ function efChips(it, scope, env) {
   const cust = s.ef_chips && s.ef_chips.custom;
   let customMode = false;
   const el = efEl('div', 'ef-field');
-  el.appendChild(efEl('div', 'ef-lab', efEsc(env.label(it))));
+  const lab = efEl('div', 'ef-lab', efEsc(env.label(it)));
+  if (EF_INFO[name]) {
+    // (i) öffnet eine schwebende Erklärung, die nichts verschiebt
+    const ib = efEl('button', 'ef-i', 'i'); ib.type = 'button'; ib.setAttribute('aria-label', 'Erklärung');
+    const tip = efEl('div', 'ef-tip', efEsc(EF_INFO[name])); tip.hidden = true;
+    ib.addEventListener('click', (ev) => { ev.stopPropagation(); tip.hidden = !tip.hidden; });
+    tip.addEventListener('click', () => { tip.hidden = true; });
+    lab.append(ib, tip);
+  }
+  el.appendChild(lab);
   const row = efEl('div', 'ef-chips');
   row.setAttribute('role', 'radiogroup');
   const mk = (label) => { const b = efEl('button', 'ef-chip', efEsc(label)); b.type = 'button'; b.setAttribute('role', 'radio'); row.appendChild(b); return b; };
@@ -2074,7 +2117,7 @@ const EF_SCHEMA = [
     { name: 'consumers_open', selector: { boolean: {} } },
     { name: 'consumers_remember', selector: { boolean: {} } },
     { name: 'consumers_columns', selector: { select: { mode: 'dropdown', options: [
-      { value: 'auto', label: 'automatisch (2, kompakt 3)' }, { value: '2', label: '2' }, { value: '3', label: '3' }, { value: '4', label: '4' }] } } },
+      { value: 'auto', label: 'automatisch' }, { value: '2', label: '2' }, { value: '3', label: '3' }, { value: '4', label: '4' }] } } },
     { name: 'consumers_icon_style', selector: { select: { options: [{ value: 'same', label: 'wie oben' }, ...EF_STYLES, { value: 'mdi', label: 'HA-Symbol des Verbrauchers' }] } } },
     { name: 'consumers_only_active', selector: { boolean: {} } }
   ] }
@@ -2193,7 +2236,13 @@ class EnergieflussCardEditor extends HTMLElement {
         .ef-exp { display:block; margin:8px 0; }
         .ef-sec { display:block; padding:4px 0; }
         .ef-field { margin:10px 0 12px; padding:0 4px; }
-        .ef-lab { font-size:14px; color:var(--primary-text-color); margin-bottom:6px; }
+        .ef-lab { font-size:14px; color:var(--primary-text-color); margin-bottom:6px; position:relative; }
+        .ef-i { width:20px; height:20px; margin-left:8px; padding:0; border-radius:50%; border:1px solid var(--secondary-text-color);
+          background:none; color:var(--secondary-text-color); font:italic 600 12px/18px serif; cursor:pointer; vertical-align:1px; }
+        .ef-tip { position:absolute; left:0; right:0; top:26px; z-index:5; padding:10px 12px; border-radius:10px; font-size:13px; line-height:1.4;
+          background:var(--card-background-color, #2a2a2a); color:var(--primary-text-color); border:1px solid var(--divider-color, #555);
+          box-shadow:0 4px 14px rgba(0,0,0,.35); cursor:pointer; }
+        .ef-tip[hidden] { display:none; }
         .ef-chips { display:flex; flex-wrap:wrap; gap:8px; }
         .ef-chip { min-height:36px; padding:6px 14px; border-radius:18px; border:1px solid var(--divider-color, #555); background:none;
           color:var(--primary-text-color); font:inherit; font-size:14px; cursor:pointer; text-align:left; }

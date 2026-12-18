@@ -4,7 +4,7 @@
  * Installation über HACS (Typ Dashboard) oder manuell als JavaScript-Modul (Dashboard-Ressource).
  * Alle Symbole sind eingebettet; Bildwert "ef:<name>" = eingebautes Symbol, sonst Pfad/URL.
  */
-const EF_VERSION = '2.16.0';
+const EF_VERSION = '2.16.1';
 
 // ICONS-START (automatisch erzeugt von tools/embed_icons.py)
 const EF_ICONS = {
@@ -927,17 +927,8 @@ class EnergieflussCard extends HTMLElement {
         .cons.cols-4 .ci ha-icon { --mdc-icon-size:26px; margin:-4px -1px; }
         .cons.cols-4 .ci svg.mono { width:26px; height:26px; margin:-4px -1px; }
         .cons.cols-4 .ci .n { font-size:11.5px; } .cons.cols-4 .ci .w { font-size:11px; }
-        /* automatisch, 3–4 aktive in einer Zeile: Symbol über dem Namen, damit Namen nicht abgeschnitten werden */
-        .cons.row1 .ci:not(.big) { flex-direction:column; align-items:stretch; text-align:center; gap:4px; padding:8px 4px 6px; }
-        .cons.row1 .ci:not(.big) img, .cons.row1 .ci:not(.big) ha-icon, .cons.row1 .ci:not(.big) svg.mono { margin:-4px auto 0; }
-        .cons.row1 .ci:not(.big) .n { white-space:normal; hyphens:auto; overflow-wrap:anywhere; line-height:1.2;
-          display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
-        /* automatisch, 3 aktive: stärkster Verbraucher doppelt breit, in voller Größe */
-        .cons.cols-4 .ci.big { grid-column:span 2; padding:8px 10px; gap:8px; }
-        .cons.cols-4 .ci.big img { width:40px; height:40px; margin:-8px -5px; }
-        .cons.cols-4 .ci.big ha-icon { --mdc-icon-size:30px; margin:-4px -2px; }
-        .cons.cols-4 .ci.big svg.mono { width:30px; height:30px; margin:-4px -2px; }
-        .cons.cols-4 .ci.big .n { font-size:13px; } .cons.cols-4 .ci.big .w { font-size:12px; }
+        /* automatisch, 3 aktive: stärkster Verbraucher doppelt breit, sonst wie 4 nebeneinander */
+        .cons.cols-4 .ci.big { grid-column:span 2; }
         /* Hauptbild zugeklappt: eine Zeile */
         /* Auf-/Zuklappen: eigene runde Schaltfläche, klar getrennt von Autarkie/Werten */
         .fchev { position:absolute; top:2px; right:6px; width:28px; height:28px; display:flex; align-items:center;
@@ -992,7 +983,7 @@ class EnergieflussCard extends HTMLElement {
         </div>
         ${c.consumers.length ? `<div class="cons ${this._open ? 'open' : ''} ${['mono', 'mdi'].includes(c.consumers_icon_style === 'same' ? c.icon_style : c.consumers_icon_style) ? 'compact' : ''} ${['2', '3', '4'].includes(String(c.consumers_columns)) ? 'cols-' + c.consumers_columns : ''}">
           <div class="cons-head"><span><span class="ct">${efEsc(c.consumers_title)}</span><span class="info"></span></span><span class="chev"><svg viewBox="0 0 24 24"><path d="M7 14l5-5 5 5z" fill="currentColor"/></svg></span></div>
-          <div class="cons-body" lang="de"></div></div>` : ''}
+          <div class="cons-body"></div></div>` : ''}
       </ha-card>`;
 
     this.shadowRoot.querySelectorAll('.node').forEach((el) => {

@@ -4,7 +4,7 @@
  * Installation über HACS (Typ Dashboard) oder manuell als JavaScript-Modul (Dashboard-Ressource).
  * Alle Symbole sind eingebettet; Bildwert "ef:<name>" = eingebautes Symbol, sonst Pfad/URL.
  */
-const EF_VERSION = '2.18.0';
+const EF_VERSION = '2.18.1';
 // feste Spaltenzahlen der Verbraucherliste
 const EF_COLS = ['2', '3', '4', '5', '6'];
 
@@ -1656,7 +1656,7 @@ class EnergieflussCard extends HTMLElement {
       const name = cs.name || this._hass?.states[cs.entity]?.attributes?.friendly_name || cs.entity;
       rows.push({ i, w, html: (cls = '', sty = '') => `<div class="ci ${active ? '' : 'idle'} ${cls}" style="${sty}" data-idx="${i}">${pic}<div class="t"><div class="n">${efEsc(name)}</div><div class="w">${this._fmtW(w)}</div></div></div>` });
     });
-    // automatisch: so wenige Zeilen wie möglich (bis 6 je Zeile), gleichmäßig verteilt und immer volle Breite; bei 3 der stärkste doppelt breit
+    // automatisch: so wenige Zeilen wie möglich (bis 6 je Zeile), gleichmäßig verteilt und immer volle Breite; bei 3 der stärkste doppelt breit, ein einzelner halb breit wie bei 2
     const n = rows.length;
     let html = '<div class="empty">Gerade kein Verbraucher aktiv</div>';
     if (n && EF_COLS.includes(String(c.consumers_columns))) html = rows.map((x) => x.html()).join('');
@@ -1665,7 +1665,7 @@ class EnergieflussCard extends HTMLElement {
       const lines = Math.ceil(n / 6), base = Math.floor(n / lines), more = n % lines;
       html = rows.map((x, j) => {
         const cut = more * (base + 1);
-        const k = n === 3 ? 4 : j < cut ? base + 1 : base;   // die oberen Zeilen nehmen den Rest auf
+        const k = n === 1 ? 2 : n === 3 ? 4 : j < cut ? base + 1 : base;   // die oberen Zeilen nehmen den Rest auf
         const wide = x.i === big;
         return x.html(`${n >= 3 ? 'eng' : ''}${Math.ceil(n / lines) > 4 ? ' stk' : ''}`, `--k:${k}${wide ? ';--p:2' : ''}`);
       }).join('');
@@ -1758,7 +1758,7 @@ const EF_HINTS = {
 };
 // Erklärungen hinter dem antippbaren (i) neben der Bezeichnung
 const EF_INFO = {
-  consumers_columns: 'Automatisch: Bis zu 6 Verbraucher stehen in einer Zeile, erst ab 7 kommt eine zweite dazu. Jede Zeile nutzt die volle Breite, die Zeilenhöhe bleibt immer gleich. Bei 3 Verbrauchern bekommt der stärkste eine doppelt breite Kachel.'
+  consumers_columns: 'Automatisch: Bis zu 6 Verbraucher stehen in einer Zeile, erst ab 7 kommt eine zweite dazu. Jede Zeile nutzt die volle Breite (ein einzelner Verbraucher nur die halbe), die Zeilenhöhe bleibt immer gleich. Bei 3 Verbrauchern bekommt der stärkste eine doppelt breite Kachel.'
 };
 const efEl = (tag, cls, html) => {
   const e = document.createElement(tag);

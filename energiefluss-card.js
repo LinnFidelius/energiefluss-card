@@ -4,7 +4,9 @@
  * Installation über HACS (Typ Dashboard) oder manuell als JavaScript-Modul (Dashboard-Ressource).
  * Alle Symbole sind eingebettet; Bildwert "ef:<name>" = eingebautes Symbol, sonst Pfad/URL.
  */
-const EF_VERSION = '2.16.1';
+const EF_VERSION = '2.17.0';
+// feste Spaltenzahlen der Verbraucherliste
+const EF_COLS = ['2', '3', '4', '5', '6'];
 
 // ICONS-START (automatisch erzeugt von tools/embed_icons.py)
 const EF_ICONS = {
@@ -894,7 +896,7 @@ class EnergieflussCard extends HTMLElement {
         .elink { position:absolute; top:1%; left:2%; font-size:12px; color:var(--secondary-text-color); cursor:pointer; opacity:.75; text-decoration:none; z-index:2; }
         .elink:hover { opacity:1; }
         .autarky { position:absolute; top:1%; right:2%; font-size:12px; color:var(--secondary-text-color); }
-        .cons { margin:4px 8px 8px; border-top:1px solid var(--divider-color, rgba(127,127,127,.25)); }
+        .cons { container-type:inline-size; margin:4px 8px 8px; border-top:1px solid var(--divider-color, rgba(127,127,127,.25)); }
         .cons-head { display:flex; align-items:center; justify-content:space-between; padding:10px 0 10px 6px; cursor:pointer;
                      font-size:14px; color:var(--primary-text-color); user-select:none; -webkit-tap-highlight-color:transparent; }
         .cons-head .info { color:var(--secondary-text-color); font-size:13px; margin-left:6px; }
@@ -929,6 +931,20 @@ class EnergieflussCard extends HTMLElement {
         .cons.cols-4 .ci .n { font-size:11.5px; } .cons.cols-4 .ci .w { font-size:11px; }
         /* automatisch, 3 aktive: stärkster Verbraucher doppelt breit, sonst wie 4 nebeneinander */
         .cons.cols-4 .ci.big { grid-column:span 2; }
+        /* 5 und 6 nebeneinander: Größen wie bei 4, auf schmalen Karten Symbol über dem Text */
+        .cons.cols-5 .cons-body { grid-template-columns:repeat(5, minmax(0,1fr)); gap:4px; }
+        .cons.cols-6 .cons-body { grid-template-columns:repeat(6, minmax(0,1fr)); gap:4px; }
+        .cons:is(.cols-5, .cols-6) .ci { padding:6px 3px; gap:3px; border-radius:8px; }
+        .cons:is(.cols-5, .cols-6) .ci img { width:34px; height:34px; margin:-6px -4px; }
+        .cons:is(.cols-5, .cols-6) .ci ha-icon { --mdc-icon-size:26px; margin:-4px -1px; }
+        .cons:is(.cols-5, .cols-6) .ci svg.mono { width:26px; height:26px; margin:-4px -1px; }
+        .cons:is(.cols-5, .cols-6) .ci .n { font-size:11.5px; } .cons:is(.cols-5, .cols-6) .ci .w { font-size:11px; }
+        @container (max-width: 520px) {
+          .cons:is(.cols-5, .cols-6) .ci { flex-direction:column; gap:2px; padding:4px 2px; text-align:center; }
+          .cons:is(.cols-5, .cols-6) .ci :is(img, ha-icon, svg.mono) { margin:0; }
+          .cons:is(.cols-5, .cols-6) .ci .t { width:100%; }
+          .cons:is(.cols-5, .cols-6) .ci .n { font-size:11px; }
+        }
         /* Hauptbild zugeklappt: eine Zeile */
         /* Auf-/Zuklappen: eigene runde Schaltfläche, klar getrennt von Autarkie/Werten */
         .fchev { position:absolute; top:2px; right:6px; width:28px; height:28px; display:flex; align-items:center;
@@ -981,7 +997,7 @@ class EnergieflussCard extends HTMLElement {
           ${c.energy_link && c.energy_link !== 'off' ? `<a class="elink" title="Energie-Dashboard öffnen">Energie &#8250;</a>` : ''}
           ${fiNodes}${node('pv', 50, 12.6)}${node('grid', 15, 142.8 + lay.d)}${node('battery', lay.battX / 4, 142.8 + lay.d, c.battery, lay.battW)}${node('home', 50, 268.8 + lay.d)}${node('wallbox', 85, 277.2 + lay.d)}
         </div>
-        ${c.consumers.length ? `<div class="cons ${this._open ? 'open' : ''} ${['mono', 'mdi'].includes(c.consumers_icon_style === 'same' ? c.icon_style : c.consumers_icon_style) ? 'compact' : ''} ${['2', '3', '4'].includes(String(c.consumers_columns)) ? 'cols-' + c.consumers_columns : ''}">
+        ${c.consumers.length ? `<div class="cons ${this._open ? 'open' : ''} ${['mono', 'mdi'].includes(c.consumers_icon_style === 'same' ? c.icon_style : c.consumers_icon_style) ? 'compact' : ''} ${EF_COLS.includes(String(c.consumers_columns)) ? 'cols-' + c.consumers_columns : ''}">
           <div class="cons-head"><span><span class="ct">${efEsc(c.consumers_title)}</span><span class="info"></span></span><span class="chev"><svg viewBox="0 0 24 24"><path d="M7 14l5-5 5 5z" fill="currentColor"/></svg></span></div>
           <div class="cons-body"></div></div>` : ''}
       </ha-card>`;
@@ -1620,12 +1636,15 @@ class EnergieflussCard extends HTMLElement {
       const name = cs.name || this._hass?.states[cs.entity]?.attributes?.friendly_name || cs.entity;
       rows.push({ i, w, html: (big) => `<div class="ci ${active ? '' : 'idle'}${big ? ' big' : ''}" data-idx="${i}">${pic}<div class="t"><div class="n">${efEsc(name)}</div><div class="w">${this._fmtW(w)}</div></div></div>` });
     });
-    // automatisch: 3 bis 4 Verbraucher in einer Zeile (4er-Raster), bei 3 der stärkste doppelt breit
-    const auto = !['2', '3', '4'].includes(String(c.consumers_columns));
-    const oneRow = auto && rows.length >= 3 && rows.length <= 4;
-    const big = oneRow && rows.length === 3 ? this._bigConsumer(rows) : -1;
-    const cons = r.querySelector('.cons');
-    if (auto && cons.classList.contains('row1') !== oneRow) { cons.classList.toggle('cols-4', oneRow); cons.classList.toggle('row1', oneRow); }
+    // automatisch: bis 4 Verbraucher eine Zeile (bei 3 der stärkste doppelt breit), ab 5 höchstens zwei Zeilen (max. 6 Spalten)
+    const auto = !EF_COLS.includes(String(c.consumers_columns));
+    const n = rows.length;
+    const big = auto && n === 3 ? this._bigConsumer(rows) : -1;
+    if (auto) {
+      const cons = r.querySelector('.cons');
+      const cols = n < 3 ? 0 : n <= 4 ? 4 : Math.min(6, Math.ceil(n / 2));
+      EF_COLS.forEach((k) => cons.classList.toggle('cols-' + k, +k === cols));
+    }
     const html = rows.length ? rows.map((x) => x.html(x.i === big)).join('') : '<div class="empty">Gerade kein Verbraucher aktiv</div>';
     if (html !== this._consKey) { body.innerHTML = html; this._consKey = html; }
     r.querySelector('.cons-head .info').textContent = `· ${count} aktiv · ${this._fmtW(sum)}`;
@@ -1715,7 +1734,7 @@ const EF_HINTS = {
 };
 // Erklärungen hinter dem antippbaren (i) neben der Bezeichnung
 const EF_INFO = {
-  consumers_columns: 'Automatisch: Bis 4 aktive Verbraucher stehen in einer Zeile; bei 3 bekommt der stärkste eine doppelt breite Kachel. Ab 5 Verbrauchern wie gewohnt in 2 Spalten (Linie und HA-Symbol: 3 Spalten).'
+  consumers_columns: 'Automatisch: Bis 4 aktive Verbraucher stehen in einer Zeile; bei 3 bekommt der stärkste eine doppelt breite Kachel. Ab 5 Verbrauchern sind es höchstens zwei Zeilen: 3 Spalten bei 5 bis 6, 4 bei 7 bis 8, 5 bei 9 bis 10, 6 bei 11 bis 12. Erst ab 13 kommt eine weitere Zeile dazu.'
 };
 const efEl = (tag, cls, html) => {
   const e = document.createElement(tag);
@@ -2108,7 +2127,7 @@ const EF_SCHEMA = [
     { name: 'consumers_open', selector: { boolean: {} } },
     { name: 'consumers_remember', selector: { boolean: {} } },
     { name: 'consumers_columns', selector: { select: { mode: 'dropdown', options: [
-      { value: 'auto', label: 'automatisch' }, { value: '2', label: '2' }, { value: '3', label: '3' }, { value: '4', label: '4' }] } } },
+      { value: 'auto', label: 'automatisch' }, ...EF_COLS.map((v) => ({ value: v, label: v }))] } } },
     { name: 'consumers_icon_style', selector: { select: { options: [{ value: 'same', label: 'wie oben' }, ...EF_STYLES, { value: 'mdi', label: 'HA-Symbol des Verbrauchers' }] } } },
     { name: 'consumers_only_active', selector: { boolean: {} } }
   ] }

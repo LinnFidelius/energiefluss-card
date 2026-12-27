@@ -4,7 +4,7 @@
  * Installation über HACS (Typ Dashboard) oder manuell als JavaScript-Modul (Dashboard-Ressource).
  * Alle Symbole sind eingebettet; Bildwert "ef:<name>" = eingebautes Symbol, sonst Pfad/URL.
  */
-const EF_VERSION = '2.19.0';
+const EF_VERSION = '2.20.0';
 // feste Spaltenzahlen der Verbraucherliste
 const EF_COLS = ['2', '3', '4', '5', '6'];
 
@@ -603,6 +603,7 @@ const EF_DEFAULTS = {
   speed_reference: 'auto',
   speed_max_w: 10000,
   threshold: 20,
+  power_unit: 'auto',            // auto = ab kilo_threshold in kW, W = immer in Watt
   kilo_threshold: 1000,
   decimals_kw: 1,
   pv: { entity: '', name: 'PV', image: 'ef:pv', color: '#FFE8A2', secondary_entity: '', show_breakdown: true, extra: [] },
@@ -799,7 +800,7 @@ class EnergieflussCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
-    if (this._config) { this._update(); this._loadRef(); this._loadRunHist(); }
+    if (this._config) { this._update(); this._loadRef(); this._loadRunHist(); this._loadBase(); }
   }
 
   connectedCallback() { this._startLoop(); }
@@ -832,11 +833,13 @@ class EnergieflussCard extends HTMLElement {
     if (u === 'mw') return v * 1e6;
     return v;
   }
+  // Deutsche Schreibweise: Punkt als Tausendertrennzeichen, Komma als Dezimaltrennzeichen (8.250 / 10,5)
+  _de(v, d = 0) { return (+v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: true }).replace(/^-(?=[0.,]*$)/, ''); }
   _fmtW(w) {
     const c = this._config;
     const a = Math.abs(w);
-    if (a >= c.kilo_threshold) return (a / 1000).toFixed(c.decimals_kw).replace('.', ',') + ' kW';
-    return Math.round(a) + ' W';
+    if (c.power_unit !== 'W' && a >= c.kilo_threshold) return this._de(a / 1000, c.decimals_kw) + ' kW';
+    return this._de(Math.round(a)) + ' W';
   }
   _fmtState(id) {
     if (!id || !this._hass?.states[id]) return '';
@@ -844,7 +847,7 @@ class EnergieflussCard extends HTMLElement {
     const v = parseFloat(st.state);
     if (isNaN(v)) return '';
     const u = st.attributes?.unit_of_measurement || '';
-    return v.toFixed(v >= 100 ? 0 : 1).replace('.', ',') + (u ? ' ' + u : '');
+    return this._de(v, v >= 100 ? 0 : 1) + (u ? ' ' + u : '');
   }
 
   // ---------- Aufbau ----------
@@ -1297,22 +1300,155 @@ class EnergieflussCard extends HTMLElement {
   }
   _hm(t) { return new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }); }
 
+  // ---------- Tagesprognose (Akku und Fahrzeug) ----------
+  // Üblicher Hausverbrauch je Stunde (ohne Wallbox): Mittel der letzten 14 Tage aus der Langzeitstatistik ohne Ausreißer,
+  // ersatzweise Mittel der letzten 48 h aus dem Verlauf. Nicht vom aktuellen Verbrauch abhängig.
+  async _loadBase() {
+    const c = this._config, h = this._hass;
+    const key = c.home.entity + '|' + c.wallbox.entity;
+    if (this._baseKey !== key) { this._baseKey = key; this._base = null; this._baseAt = 0; }
+    if (!h || !this._runOn() || this._baseLoading || (this._baseAt && Date.now() - this._baseAt < 6 * 3600000)) return;
+    const hId = c.home.entity, wId = c.wallbox.entity;
+    if (!hId || !h.states[hId]) { this._baseAt = Date.now(); return; }
+    this._baseLoading = true;
+    const fac = (id) => {
+      const u = (h.states[id]?.attributes?.unit_of_measurement || (id === wId && c.wallbox.unit === 'kW' ? 'kW' : 'W')).toLowerCase();
+      return u === 'kw' ? 1000 : u === 'mw' ? 1e6 : 1;
+    };
+    const ids = [hId, ...(wId && h.states[wId] ? [wId] : [])];
+    const ms = (v) => (typeof v === 'number' ? v : Date.parse(v));
+    let base = null;
+    try {
+      const res = await h.callWS({ type: 'recorder/statistics_during_period', start_time: new Date(Date.now() - 14 * 86400000).toISOString(),
+        period: 'hour', statistic_ids: ids, types: ['mean'] });
+      const wm = new Map((res?.[wId] || []).map((r) => [ms(r.start), (r.mean || 0) * fac(wId)]));
+      const by = Array.from({ length: 24 }, () => []);
+      (res?.[hId] || []).forEach((r) => {
+        if (r.mean == null) return;
+        const t = ms(r.start);
+        by[new Date(t).getHours()].push(Math.max(r.mean * fac(hId) - (wm.get(t) || 0), 0));
+      });
+      const mean = (a) => {
+        const v = [...a].sort((x, y) => x - y), k = v.length >= 5 ? v.slice(1, -1) : v;
+        return k.length ? k.reduce((x, y) => x + y, 0) / k.length : NaN;
+      };
+      const all = mean(by.flat());
+      if (!isNaN(all)) base = by.map((a) => (a.length ? mean(a) : all));
+    } catch (e) { /* keine Statistik */ }
+    if (!base) {
+      try {
+        const res = await h.callWS({ type: 'history/history_during_period', start_time: new Date(Date.now() - 48 * 3600000).toISOString(),
+          entity_ids: ids, minimal_response: true, no_attributes: true, significant_changes_only: false });
+        const avg = (id) => {
+          const a = (res?.[id] || []).map((x) => [(x.lu ?? x.lc) * 1000, parseFloat(x.s) * fac(id)]).filter((x) => !isNaN(x[0]) && !isNaN(x[1]));
+          let e = 0, d = 0;
+          a.forEach((x, i) => { const dt = (a[i + 1]?.[0] ?? Date.now()) - x[0]; e += x[1] * dt; d += dt; });
+          return d > 3600000 ? e / d : NaN;
+        };
+        const v = avg(hId), w = avg(wId);
+        if (!isNaN(v)) base = Array(24).fill(Math.max(v - (isNaN(w) ? 0 : w), 0));
+      } catch (e) { /* kein Verlauf: Mittel der Live-Werte */ }
+    }
+    this._base = base || this._base;
+    this._baseAt = Date.now(); this._baseLoading = false;
+    this._update();
+  }
+
+  // PV-Prognose als Tagesverlauf: Resttag-kWh glockenförmig zwischen letzter Aktualisierung des Sensors und Sonnenuntergang verteilt.
+  // So sinkt der Rest auch dann stetig, wenn der Sensor nur stündlich einen neuen Wert liefert.
+  _forecast() {
+    const h = this._hass, auto = 'sensor.energy_production_today_remaining';
+    const fc = h.states[this._config.battery.forecast_entity || auto], sun = h.states['sun.sun']?.attributes;
+    const v = parseFloat(fc?.state), now = Date.now();
+    const set = Date.parse(sun?.next_setting || '');
+    let rise = Date.parse(sun?.next_rising || '');
+    if (isNaN(v) || isNaN(set) || isNaN(rise) || set - now > 18 * 3600000) return null;
+    if (rise > set) rise -= 86400000;
+    const u = (fc.attributes?.unit_of_measurement || 'kWh').toLowerCase();
+    const wh = Math.max(v, 0) * (u === 'wh' ? 1 : u === 'mwh' ? 1e6 : 1000);
+    const upd = Date.parse(fc.last_updated || '');
+    const from = Math.min(Math.max(isNaN(upd) ? now : upd, rise), now > rise ? now : rise);
+    const shape = (t) => (t <= rise || t >= set ? 0 : Math.pow(Math.sin(Math.PI * (t - rise) / (set - rise)), 1.5));
+    const n = 200, d = (set - from) / n;
+    let sum = 0;
+    for (let i = 0; i < n; i++) sum += shape(from + (i + 0.5) * d) * d / 3600000;
+    return { rise, set, power: (t) => (sum > 0 ? wh * shape(t) / sum : 0) };
+  }
+
+  // Resttag in 5-min-Schritten durchrechnen: PV-Prognose minus üblicher Hausverbrauch, Überschuss auf Akku und Fahrzeug verteilt.
+  // batt = { need, prio, usable, max }: kWh bis zum Ziel, bis zur Vorranggrenze und bis leer, größte Ladeleistung in W
+  // car = { need, mode, minP, rate, share } oder null
+  // Ergebnis je Ziel: e = höchster Zuwachs bis Sonnenuntergang (kWh, darf über dem Bedarf liegen), t = Zeitpunkt „voll“ oder null
+  _simDay(fc, batt, car) {
+    const STEP = 5 * 60000, LOSS = 0.95, liveHome = this._rate('home', this._homeNow || 0);
+    const b = { e: 0, t: null }, a = { e: 0, t: null };
+    let lvl = 0;   // Akkustand gegenüber jetzt; sinkt auch, solange die PV den Verbrauch nicht deckt
+    for (let t = Date.now(); t < fc.set; t += STEP) {
+      const dt = Math.min(STEP, fc.set - t) / 3600000, mid = t + dt * 1800000;
+      let s = fc.power(mid) - (this._base ? this._base[new Date(mid).getHours()] : liveHome);
+      const toCar = (w) => { a.e += w * dt / 1000; if (a.t === null && a.e >= car.need) a.t = t + dt * 3600000; };
+      const carOn = car && a.t === null;
+      if (carOn && car.mode === 'now') { toCar(car.rate); s -= car.rate * car.share; }
+      if (s < 0 && b.t === null) lvl = Math.max(lvl + s * dt / 1000, -batt.usable);
+      s = Math.max(s, 0);
+      const carPv = carOn && car.mode !== 'now' && (lvl >= batt.prio || b.t !== null);
+      if (carPv && s / car.share >= car.minP) { toCar(s / car.share); continue; }
+      if (carOn && car.mode === 'minpv') { toCar(car.minP); s = Math.max(s - car.minP * car.share, 0); }
+      lvl += Math.min(s, batt.max) * LOSS * dt / 1000;
+      b.e = Math.max(b.e, lvl);
+      if (b.t === null && b.e >= batt.need) b.t = t + dt * 3600000;
+      // Überschuss nach vollem Akku steht dem Fahrzeug ebenfalls offen (nur für die Reserve in der Anzeige)
+      if (car && a.t !== null && b.t !== null) a.e += s * dt / 1000;
+    }
+    return { b, a };
+  }
+
+  // Prognosetext beruhigen: „voll“ und „heute ca. … %“ wechseln nur mit Reserve, neue Werte erst, wenn sie 10 min bestehen.
+  _steadyReach(k, soc, pct, ratio, target) {
+    const now = Date.now(), all = (this._stdyR = this._stdyR || {});
+    let st = all[k];
+    if (st && now - st.seen > 30 * 60000) st = null;
+    const full = st && st.full ? ratio >= 0.9 : ratio >= (st ? 1.1 : 1);
+    const r5 = Math.min(Math.floor(pct / 5) * 5, Math.ceil(target / 5) * 5 - 5);
+    const p = st && !st.full && pct > st.pct - 2 && pct < st.pct + 7 ? st.pct : r5;
+    if (!st) st = all[k] = { full, pct: p, diff: null };
+    st.seen = now;
+    if (full === st.full && (full || p === st.pct)) st.diff = null;
+    else {
+      if (!st.diff) st.diff = now;
+      if (now - st.diff >= 10 * 60000) { st.full = full; st.pct = full ? st.pct : r5; st.diff = null; }
+    }
+    return st.full ? null : Math.min(Math.max(st.pct, Math.round(soc)), target);
+  }
+
+  // Laden/Entladen erst umschalten, wenn die neue Richtung 3 min anhält (Wolken, kurze Lastspitzen)
+  _battPhase(bc, bd) {
+    const now = Date.now(), dir = Math.max(bc, bd) < 50 ? '' : bd >= bc ? 'd' : 'c', st = this._phs;
+    if (!st || !st.dir || now - st.seen > 10 * 60000) { this._phs = { dir, seen: now, diff: null }; return dir; }
+    st.seen = now;
+    if (dir === st.dir) st.diff = null;
+    else {
+      if (!st.diff) st.diff = now;
+      if (now - st.diff >= 3 * 60000) { st.dir = dir; st.diff = null; }
+    }
+    return st.dir;
+  }
+
   // Ladezeit des Fahrzeugs bis zum Ladeziel. Lädt es überwiegend aus PV, wird geprüft, ob die Sonne dafür reicht:
   // PV-Prognose (Resttag heute) minus erwarteter Hausverbrauch (ohne Wallbox) bis Sonnenuntergang minus Bedarf des Hausakkus.
-  _carText(wb, home, imp, pv, battNeed) {
+  // Rechnet nur, ohne Text: Bedarf, Lademodus und Mindestleistung des Fahrzeugs (auch für die Akku-Prognose).
+  _carState(wb, home, imp, pv) {
     const c = this._config, w = c.wallbox, h = this._hass;
     const rate = this._rate('wb', wb), homeAvg = this._rate('home', Math.max(home - wb, 0));
-    if (!w.show_chargetime || !w.soc_entity || wb < 100) return '';
+    if (!w.soc_entity || wb < 100) return null;
     const soc = parseFloat(h.states[w.soc_entity]?.state);
     const capS = w.capacity_entity ? parseFloat(h.states[w.capacity_entity]?.state) : NaN;
     const cap = !isNaN(capS) && capS > 0 ? capS : +w.capacity_kwh || 0;
     const tgS = w.target_entity ? parseFloat(h.states[w.target_entity]?.state) : NaN;
     const target = Math.min(Math.max(!isNaN(tgS) && tgS > 0 ? tgS : +w.charge_target_soc || 100, 1), 100);
-    if (isNaN(soc) || cap <= 0) return '';
+    if (isNaN(soc) || cap <= 0) return null;
     const need = Math.max(target - soc, 0) / 100 * cap;
-    if (need < 0.1) return '';
-    const hrs = need * 1000 / Math.max(rate, 100);
-    const eta = Date.now() + hrs * 3600000;
+    if (need < 0.1) return null;
     // Lademodus (z. B. aus EVCC): off = keine Anzeige, now = sofort mit voller Leistung,
     // minpv = PV, bei zu wenig Sonne mit Mindestleistung weiter, pv = nur Überschuss (endet abends)
     const mRaw = w.mode_entity ? String(h.states[w.mode_entity]?.state || '').toLowerCase().replace(/\s/g, '') : '';
@@ -1320,15 +1456,15 @@ class EnergieflussCard extends HTMLElement {
     const known = { off: 'off', now: 'now', minpv: 'minpv', pv: 'pv', aus: 'off', schnell: 'now', sofort: 'now', fast: 'now',
       'min+pv': 'minpv', solar: 'pv', smart: 'pv' };
     let mode = known[mRaw] || '';
-    if (mode === 'off') return '';
+    if (mode === 'off') return null;
     const st = (id) => (id ? h.states[id]?.state : undefined);
     const isOn = (id) => { const v = String(st(id) ?? '').toLowerCase().trim();
       return !!v && !['off', 'aus', 'false', '0', 'none', 'unknown', 'unavailable', 'nein', 'no'].includes(v); };
-    const fmt = (t) => (target < 100 ? `${Math.round(target)} % ` : 'voll ') + 'ca. ' + this._hm(this._steady('wb', Math.round(t / 600000) * 600000));
     // Ladeplan aktiv (z. B. EVCC): geplantes Ende anzeigen
+    let plan = null;
     if (w.plan_active_entity && isOn(w.plan_active_entity)) {
       const pe = Date.parse(st(w.plan_end_entity) || '');
-      if (!isNaN(pe) && pe > Date.now()) return 'Plan ' + fmt(pe);
+      if (!isNaN(pe) && pe > Date.now()) plan = pe;
     }
     // günstiges Netzladen aktiv: lädt aus dem Netz wie „sofort“
     if (w.grid_cost_entity && isOn(w.grid_cost_entity)) mode = 'now';
@@ -1342,66 +1478,64 @@ class EnergieflussCard extends HTMLElement {
     const mA = parseFloat(st(w.min_current_entity)), ph = parseFloat(st(w.phases_entity));
     const minP = !isNaN(mA) && mA > 0 ? mA * 230 * (!isNaN(ph) && ph > 0 ? ph : 1) : +w.min_power_w || 1400;
     const pvMode = mode === 'pv' || mode === 'minpv' || (!mode && imp < rate * 0.5 && pv > 200);
-    if (pvMode && mode !== 'now') {
+    return { soc, cap, target, need, rate, homeAvg, plan, share: share || 1, minP, mode: pvMode ? (mode || 'pv') : 'now' };
+  }
+  _carText(car, sim, battNeed) {
+    const c = this._config, h = this._hass;
+    if (!c.wallbox.show_chargetime || !car) return '';
+    const { soc, cap, target, need, rate, mode, share, minP } = car;
+    const fmt = (t) => (target < 100 ? `${Math.round(target)} % ` : 'voll ') + 'ca. ' + this._hm(this._steady('wb', Math.round(t / 600000) * 600000));
+    if (car.plan) return 'Plan ' + fmt(car.plan);
+    const hrs = need * 1000 / Math.max(rate, 100);
+    const eta = Date.now() + hrs * 3600000;
+    if (mode !== 'now') {
       const set = Date.parse(h.states['sun.sun']?.attributes?.next_setting || '');
-      const toSet = !isNaN(set) && set - Date.now() < 18 * 3600000 ? Math.max(set - Date.now(), 0) / 3600000 : null;
-      let avail = null;
-      const fc = c.battery.forecast_entity ? h.states[c.battery.forecast_entity] : null;
-      if (fc && !isNaN(parseFloat(fc.state))) {
-        const u = (fc.attributes?.unit_of_measurement || 'kWh').toLowerCase();
-        const kwh = parseFloat(fc.state) / (u === 'wh' ? 1000 : u === 'mwh' ? 0.001 : 1);
-        avail = Math.max(kwh - homeAvg / 1000 * (toSet ?? 0) - battNeed, 0) / share;
-        if (toSet !== null) avail = Math.min(avail, rate / 1000 * toSet);
-      } else if (toSet !== null && eta > set) avail = rate / 1000 * toSet * 0.5;
-      if (avail !== null && avail < need) {
-        if (mode === 'minpv' && toSet !== null) {
-          // Rest nach Sonnenuntergang mit Mindestleistung
-          const t2 = set + (need - avail) * 1000 / Math.max(minP, 100) * 3600000;
-          if (t2 - Date.now() > 24 * 3600000) return 'voll in über 24 h';
-          return fmt(t2);
-        }
-        const reach = Math.min(Math.max(Math.floor((soc + avail / cap * 100) / 5) * 5, Math.round(soc)), target);
-        return `heute ca. ${reach} %`;
+      const day = !isNaN(set) && set - Date.now() < 18 * 3600000;
+      const left = day ? Math.max(set - Date.now(), 0) / 3600000 : 0;
+      let avail = null, tFull = eta;
+      if (sim) { avail = sim.a.e; tFull = sim.a.t; }
+      else if (day && eta > set) avail = Math.max(rate / 1000 * left * 0.5 - battNeed, 0);
+      if (mode === 'minpv' && day && avail !== null && avail < need) {
+        // Rest nach Sonnenuntergang mit Mindestleistung
+        const t2 = set + (need - avail) * 1000 / Math.max(minP, 100) * 3600000;
+        return t2 - Date.now() > 24 * 3600000 ? 'voll in über 24 h' : fmt(t2);
+      }
+      if (avail !== null) {
+        const pct = this._steadyReach('wb', soc, soc + avail / cap * 100, avail / need, target);
+        if (pct !== null) return `heute ca. ${pct} %`;
+        return fmt(tFull || set);
       }
     }
     if (hrs > 24) return 'voll in über 24 h';
     return fmt(eta);
   }
 
-  // Ladezeit bis zum Ziel-Ladestand. Beim Laden aus PV wird geprüft, ob die Sonne dafür noch reicht:
-  // mit PV-Prognose (Resttag heute) über den PV-Anteil, der gerade im Akku landet, sonst über den Sonnenuntergang.
-  _chargeText(bInfo, bc, pv) {
-    const c = this._config, b = c.battery;
+  // Ladezeit bis zum Ziel-Ladestand. Beim Laden aus PV zählt die Tagesprognose, nicht die momentane Ladeleistung.
+  // Ohne PV-Prognose: gemittelte Ladeleistung, begrenzt durch den Sonnenuntergang.
+  _chargeText(bInfo, bc, pv, need, capSum, target, sim) {
+    const b = this._config.battery;
     const rate = this._rate('c', bc), pvAvg = this._rate('pv', pv);
-    if (!b.show_chargetime || bc < 50) return '';
-    const target = Math.min(Math.max(+b.charge_target_soc || 100, 1), 100);
-    const need = bInfo.reduce((a, x) => a + (x.has ? Math.max(target - x.soc, 0) / 100 * x.cap : 0), 0); // kWh
-    const capSum = bInfo.reduce((a, x) => a + (x.has ? x.cap : 0), 0);
-    if (capSum <= 0 || need < 0.05) return '';
+    if (!b.show_chargetime || capSum <= 0 || need < 0.05) return '';
     const h = need * 1000 / Math.max(rate, 50);
     const eta = Date.now() + h * 3600000;
-    const fromPv = pvAvg >= rate * 0.5;
-    if (fromPv) {
-      // verfügbare PV-Energie für den Akku bis zum Abend schätzen
-      let avail = null;
-      const fc = b.forecast_entity ? this._hass.states[b.forecast_entity] : null;
-      if (fc && !isNaN(parseFloat(fc.state))) {
-        const u = (fc.attributes?.unit_of_measurement || 'kWh').toLowerCase();
-        const kwh = parseFloat(fc.state) / (u === 'wh' ? 1000 : u === 'mwh' ? 0.001 : 1);
-        avail = kwh * Math.min(rate / Math.max(pvAvg, 1), 1);
-      } else {
-        const set = Date.parse(this._hass.states['sun.sun']?.attributes?.next_setting || '');
-        if (!isNaN(set) && set - Date.now() < 18 * 3600000 && eta > set) avail = rate / 1000 * Math.max(set - Date.now(), 0) / 3600000 * 0.5;
-      }
-      if (avail !== null && avail < need) {
-        const now = bInfo.reduce((a, x) => a + (x.has ? x.soc * x.cap : 0), 0) / capSum;
-        const reach = Math.min(Math.max(Math.floor((now + avail / capSum * 100) / 5) * 5, Math.round(now)), target);
-        return `heute ca. ${reach} %`;
+    const fmt = (t) => (target < 100 ? `${target} % ` : 'voll ') + 'ca. ' + this._hm(this._steady('c', Math.round(t / 600000) * 600000));
+    if ((sim && bc < 50) || pvAvg >= rate * 0.5) {
+      const soc = bInfo.reduce((a, x) => a + (x.has ? x.soc * x.cap : 0), 0) / capSum;
+      const set = Date.parse(this._hass.states['sun.sun']?.attributes?.next_setting || '');
+      const left = !isNaN(set) && set - Date.now() < 18 * 3600000 ? Math.max(set - Date.now(), 0) / 3600000 : null;
+      let avail = null, tFull = eta;
+      if (sim) {
+        avail = sim.b.e; tFull = sim.b.t;
+        // kurz vor dem Ziel zählt die tatsächliche Ladeleistung
+        if (h < 0.5 && left > 1 && bc >= 50) { avail = Math.max(avail, need * 1.2); tFull = eta; }
+      } else if (left !== null && eta > set) avail = rate / 1000 * left * 0.5;
+      if (avail !== null) {
+        const pct = this._steadyReach('c', soc, soc + avail / capSum * 100, avail / need, target);
+        if (pct !== null) return `heute ca. ${pct} %`;
+        return fmt(tFull || set);
       }
     }
-    if (h > 24) return 'voll in über 24 h';
-    const t = this._steady('c', Math.round(eta / 600000) * 600000);
-    return (target < 100 ? `${target} % ` : 'voll ') + 'ca. ' + this._hm(t);
+    return h > 24 ? 'voll in über 24 h' : fmt(eta);
   }
 
   // Übliche Höchstwerte aus der HA-Langzeitstatistik (Median der Monatsmaxima je Sensor, davon das Maximum)
@@ -1433,9 +1567,11 @@ class EnergieflussCard extends HTMLElement {
     const c = this._config, r = this.shadowRoot;
     if (!r.querySelector('.flow')) return;
     const { f, pv, imp, exp, bc, bd, home, wb, pvList, pvEach, batts, fis, fiEach, fi, gbCfg, gbp } = this._flows();
-    const kw = (w) => (w / 1000).toFixed(1).replace('.', ',');
+    // Einzelwerte in einer Zeile, Einheit nur einmal am Ende
+    const onlyW = c.power_unit === 'W', kwU = onlyW ? ' W' : ' kW';
+    const kw = (w) => this._de(onlyW ? Math.round(w) : w / 1000, onlyW ? 0 : 1);
     const sumKwh = (ids) => { let t = 0, any = false; ids.forEach((id) => { const v = this._kwh(id); if (!isNaN(v)) { t += v; any = true; } }); return any ? t : NaN; };
-    const fmtKwh = (v) => isNaN(v) ? '' : v.toFixed(v >= 100 ? 0 : 1).replace('.', ',') + ' kWh';
+    const fmtKwh = (v) => isNaN(v) ? '' : this._de(v, v >= 100 ? 0 : 1) + ' kWh';
     const col = {
       pv_home: c.pv.color, pv_batt: c.pv.color, pv_grid: c.grid.color_export, batt_grid: c.grid.color_export,
       grid_batt: c.grid.color_import, grid_home: c.grid.color_import, batt_home: c.battery.color, home_wb: c.wallbox.color,
@@ -1454,7 +1590,7 @@ class EnergieflussCard extends HTMLElement {
 
     // PV
     const pvDay = pvList.length > 1 ? fmtKwh(sumKwh(pvList.map((x) => x.secondary_entity).filter(Boolean))) : this._fmtState(c.pv.secondary_entity);
-    const pvBreak = (pvList.length > 1 && c.pv.show_breakdown) ? pvList.map((x, i) => `${x.name || 'PV ' + (i + 1)} ${kw(pvEach[i])}`).join(' · ') + ' kW' : '';
+    const pvBreak = (pvList.length > 1 && c.pv.show_breakdown) ? pvList.map((x, i) => `${x.name || 'PV ' + (i + 1)} ${kw(pvEach[i])}`).join(' · ') + kwU : '';
     this._setNode('pv', this._fmtW(pv), pv < c.threshold, pvDay ? 'heute ' + pvDay : '', pvBreak);
     // Volleinspeisung
     (this._lay.nodes || []).forEach((nd) => {
@@ -1467,7 +1603,7 @@ class EnergieflussCard extends HTMLElement {
       const p = nd.sys.reduce((a, i) => a + (fiEach[i] || 0), 0);
       const day = fmtKwh(sumKwh(nd.sys.map((i) => fis[i].secondary_entity).filter(Boolean)));
       if (nd.sys.length > 1) {
-        const br = c.feed_in.show_breakdown ? nd.sys.map((i) => `${fis[i].name || 'Anlage ' + (i + 1)} ${kw(fiEach[i])}`).join(' · ') + ' kW' : '';
+        const br = c.feed_in.show_breakdown ? nd.sys.map((i) => `${fis[i].name || 'Anlage ' + (i + 1)} ${kw(fiEach[i])}`).join(' · ') + kwU : '';
         this._setNode(nd.key, this._fmtW(p), p < c.threshold, day ? 'heute ' + day : efEsc(c.feed_in.name), efEsc(br), true);
       } else {
         const sys = fis[nd.sys[0]];
@@ -1495,15 +1631,29 @@ class EnergieflussCard extends HTMLElement {
     const soc = capSum > 0 ? bInfo.reduce((a, b) => a + (b.has ? b.soc * b.cap : 0), 0) / capSum : this._num(c.battery.soc_entity);
     const usable = bInfo.reduce((a, b) => a + (b.has ? Math.max(b.soc - b.min, 0) / 100 * b.cap : 0), 0);
     const bw = Math.max(bc, bd);
-    let run = '';
-    const rate = this._runOn() ? this._rate('d', bd) : bd;
-    if (c.battery.show_runtime && bd >= 50 && usable > 0) {
-      const h = usable * 1000 / Math.max(rate, 50);
-      if (h > 24) run = 'reicht über 24 h';
-      else run = 'bis ' + this._hm(this._steady('d', Math.round((Date.now() + h * 3600000) / 600000) * 600000));
+    let run = '', car = null, sim = null, battPrio = 0;
+    if (this._runOn()) {
+      this._homeNow = Math.max(home - wb, 0);
+      const rate = this._rate('d', bd), phase = this._battPhase(bc, bd);
+      const target = Math.min(Math.max(+c.battery.charge_target_soc || 100, 1), 100);
+      const needTo = (t) => bInfo.reduce((a, x) => a + (x.has ? Math.max(t - x.soc, 0) / 100 * x.cap : 0), 0);   // kWh
+      // Hausakku hat nur bis zur Prioritätsgrenze Vorrang (z. B. EVCC „Haus hat Priorität“), sonst bis zum Ladeziel
+      const prS = c.wallbox.priority_entity ? parseFloat(this._hass.states[c.wallbox.priority_entity]?.state) : NaN;
+      battPrio = !isNaN(prS) ? needTo(Math.min(Math.max(prS, 0), 100)) : phase === 'c' ? needTo(target) : 0;
+      car = this._carState(wb, home, imp, pv);
+      const fc = this._forecast(), ready = !!this._baseAt;
+      if (fc && ready) sim = this._simDay(fc, { need: needTo(target), prio: battPrio, usable, max: Math.max(capSum, 1) * 1000 }, car);
+      // erst anzeigen, wenn der übliche Verbrauch geladen ist, sonst springt der Text direkt nach dem Öffnen
+      const chg = fc && !ready ? '' : this._chargeText(bInfo, bc, pv, needTo(target), capSum, target, sim);
+      // Kommt tagsüber laut Prognose noch nennenswert Sonne in den Akku, bleibt die Prognose stehen, auch wenn er gerade entlädt
+      this._ahead = !!sim && Date.now() > fc.rise && sim.b.e >= capSum * (this._ahead ? 0.03 : 0.05);
+      if (this._ahead && chg) run = chg;
+      else if (phase === 'd' && c.battery.show_runtime && usable > 0) {
+        const h = usable * 1000 / Math.max(rate, 50);
+        run = h > 24 ? 'reicht über 24 h' : 'bis ' + this._hm(this._steady('d', Math.round((Date.now() + h * 3600000) / 600000) * 600000));
+      } else if (phase === 'c') run = chg;
+      if (fc && !ready) car = null;
     }
-    const chg = this._runOn() ? this._chargeText(bInfo, bc, pv) : '';
-    if (!run) run = chg;
     const chip = capSum > 0 ? `<span class="chip" style="background:${c.battery.color}">${Math.round(soc)} %</span>` : '';
     this._setNode('battery', this._fmtW(bw), bw < c.threshold, chip, efEsc(run), true);
     r.getElementById('n-battery').querySelector('.sub3').textContent = (batts.length > 1 && c.battery.show_breakdown)
@@ -1522,11 +1672,7 @@ class EnergieflussCard extends HTMLElement {
     if (wbVisible) {
       const wsoc = c.wallbox.soc_entity ? this._hass.states[c.wallbox.soc_entity]?.state : null;
       const wTxt = (wsoc !== null && wsoc !== undefined && !isNaN(parseFloat(wsoc))) ? `${efEsc(c.wallbox.soc_label)} ${Math.round(parseFloat(wsoc))} %` : '';
-      // Hausakku hat nur bis zur Prioritätsgrenze Vorrang (z. B. EVCC „Haus hat Priorität“), sonst bis zum Ladeziel
-      const prS = c.wallbox.priority_entity ? parseFloat(this._hass.states[c.wallbox.priority_entity]?.state) : NaN;
-      const bt = !isNaN(prS) ? Math.min(Math.max(prS, 0), 100) : Math.min(Math.max(+c.battery.charge_target_soc || 100, 1), 100);
-      const battNeed = (bc >= 50 || !isNaN(prS)) ? bInfo.reduce((a, x) => a + (x.has ? Math.max(bt - x.soc, 0) / 100 * x.cap : 0), 0) : 0;
-      const cTxt = this._runOn() ? this._carText(wb, home, imp, pv, battNeed) : '';
+      const cTxt = this._carText(car, sim, battPrio);
       this._setNode('wallbox', this._fmtW(wb), wb < c.threshold, wTxt, efEsc(cTxt), true);
     }
     // Autarkie
@@ -1726,7 +1872,7 @@ class EnergieflussCard extends HTMLElement {
 // ======================= Editor =======================
 const EF_LABELS = {
   title: 'Titel (optional)', transparent: 'Transparenter Hintergrund', show_autarky: 'Autarkie anzeigen', icon_style: 'Symbolstil', energy_link: 'Beim Tippen auf „Energie“ öffnen', autarky_mode: 'Autarkie-Berechnung', autarky_entity: 'Autarkie-Sensor heute (optional)',
-  speed: 'Tempo der Animation (1 = normal)', threshold: 'Schwelle für Linien', kilo_threshold: 'Ab hier in kW anzeigen',
+  speed: 'Tempo der Animation (1 = normal)', power_unit: 'Leistung anzeigen in', threshold: 'Schwelle für Linien', kilo_threshold: 'Ab hier in kW anzeigen (bei W / kW automatisch)',
   decimals_kw: 'Nachkommastellen bei kW', entity: 'Leistungs-Sensor', name: 'Name', image: 'Symbol',
   color: 'Farbe', secondary_entity: 'Zusatzwert (z. B. heute)', secondary_entity_2: 'Zusatzwert 2 (Einspeisung heute)',
   invert: 'Vorzeichen umkehren', import_entity: 'Bezug-Sensor (statt kombiniert)', export_entity: 'Einspeise-Sensor (statt kombiniert)',
@@ -1739,7 +1885,7 @@ const EF_LABELS = {
   always_entity: 'Dauerhaft laden / Mit min. laden', solar_share_entity: 'Sonnenanteil (%)', min_current_entity: 'Mindeststrom (A)',
   phases_entity: 'Phasen in Verwendung', grid_cost_entity: 'Günstiges Netzladen aktiv', plan_active_entity: 'Ladeplan aktiv',
   plan_end_entity: 'Ladeplan: voraussichtliches Ende',
-  priority_entity: 'Hausakku hat Vorrang bis (%)', charge_target_soc: 'Ladeziel (%)', forecast_entity: 'PV-Prognose Resttag heute (optional, kWh)',
+  priority_entity: 'Hausakku hat Vorrang bis (%)', charge_target_soc: 'Ladeziel (%)', forecast_entity: 'PV-Prognose Resttag heute (kWh)',
   unit: 'Einheit des Sensors', soc_label: 'Bezeichnung Fahrzeug', mode: 'Anzeigen', consumers_title: 'Überschrift',
   consumers_open: 'Standard: aufgeklappt (für Geräte ohne gemerkten Zustand)', consumers_remember: 'Auf-/Zugeklappt je Gerät merken', consumers_columns: 'Verbraucher nebeneinander', consumers_only_active: 'Nur aktive Verbraucher zeigen',
   flow_collapsible: 'Hauptbild auf-/zuklappbar', flow_start: 'Standard (für Geräte ohne gemerkten Zustand)', flow_remember: 'Auf-/Zugeklappt je Gerät merken',
@@ -1768,6 +1914,7 @@ const EF_HINTS = {
 };
 // Erklärungen hinter dem antippbaren (i) neben der Bezeichnung
 const EF_INFO = {
+  forecast_entity: 'Grundlage für „voll ca.“ und „heute ca. … %“: Die Prognose wird über den Resttag verteilt, davon geht der übliche Hausverbrauch je Stunde ab (Mittel der letzten 14 Tage). Bleibt das Feld leer, wird der Sensor von Forecast.Solar genommen, falls vorhanden.',
   consumers_columns: 'Automatisch: Bis zu 6 Verbraucher stehen in einer Zeile, erst ab 7 kommt eine zweite dazu. Jede Zeile nutzt die volle Breite (ein einzelner Verbraucher nur die halbe), die Zeilenhöhe bleibt immer gleich. Bei 3 Verbrauchern bekommt der stärkste eine doppelt breite Kachel.'
 };
 const efEl = (tag, cls, html) => {
@@ -2066,6 +2213,8 @@ const EF_SCHEMA = [
     { name: 'autarky_mode', selector: { select: { mode: 'dropdown', options: [
       { value: 'day', label: 'Tageswert' }, { value: 'live', label: 'Live' }] } } },
     { name: 'autarky_entity', selector: S },
+    { name: 'power_unit', selector: { select: { mode: 'dropdown', options: [
+      { value: 'auto', label: 'W / kW automatisch' }, { value: 'W', label: 'immer W' }] } } },
     { type: 'grid', name: '', schema: [
       { name: 'speed', selector: { number: { min: 0.1, max: 5, step: 0.1, mode: 'box' } } },
       { name: 'speed_reference', selector: { select: { mode: 'dropdown', options: [

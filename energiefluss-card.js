@@ -4,7 +4,7 @@
  * Installation über HACS (Typ Dashboard) oder manuell als JavaScript-Modul (Dashboard-Ressource).
  * Alle Symbole sind eingebettet; Bildwert "ef:<name>" = eingebautes Symbol, sonst Pfad/URL.
  */
-const EF_VERSION = '2.20.0';
+const EF_VERSION = '2.20.1';
 // feste Spaltenzahlen der Verbraucherliste
 const EF_COLS = ['2', '3', '4', '5', '6'];
 
@@ -2134,6 +2134,9 @@ function efIconField(it, scope, env) {
 
 // Baut ein Formular aus dem Schema: native Felder über ha-form, Auswahl als Knöpfe, Klappbereiche als ha-expansion-panel.
 // scope = { raw(), view(), put(patch) } liest bzw. schreibt den passenden Teil der Konfiguration.
+// Fokussiertes Element auch innerhalb verschachtelter Shadow-DOMs
+const efActive = () => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; };
+
 function efBuild(schema, scope, env) {
   const el = efEl('div', 'ef-sec');
   const ups = [];
@@ -2146,18 +2149,33 @@ function efBuild(schema, scope, env) {
     const f = document.createElement('ha-form');
     f.hass = env.hass(); f.schema = items; f.computeLabel = env.label;
     let last = '';
+    // Leert man ein Feld, bleibt es leer, solange der Cursor darin steht; erst beim Verlassen erscheint wieder der Standardwert
+    const empty = new Set(); let timer = 0;
+    const isEmpty = (v) => v === undefined || v === null || v === '';
+    const hold = () => {
+      const at = efActive();
+      clearInterval(timer);
+      timer = setInterval(() => {
+        if (f.isConnected && efActive() === at && empty.size) return;
+        clearInterval(timer); empty.clear(); upd();
+      }, 200);
+    };
     f.addEventListener('value-changed', (e) => {
       e.stopPropagation();
       const nv = e.detail.value || {}, ov = scope.view(), patch = {};
-      names.forEach((n) => { if (JSON.stringify(nv[n]) !== JSON.stringify(ov[n])) patch[n] = nv[n]; });
+      names.forEach((n) => {
+        if (!isEmpty(nv[n])) empty.delete(n); else if (!isEmpty(ov[n]) && !empty.has(n)) { empty.add(n); hold(); }
+        if (JSON.stringify(nv[n]) !== JSON.stringify(ov[n])) patch[n] = nv[n];
+      });
       if (Object.keys(patch).length) scope.put(patch);
     });
-    ups.push(() => {
+    const upd = () => {
       const v = scope.view(), d = {};
-      names.forEach((n) => { if (v[n] !== undefined) d[n] = v[n]; });
+      names.forEach((n) => { if (v[n] !== undefined && !empty.has(n)) d[n] = v[n]; });
       const j = JSON.stringify(d);
       if (j !== last) { last = j; f.data = d; }
-    });
+    };
+    ups.push(upd);
     el.appendChild(f);
     items = [];
   };

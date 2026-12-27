@@ -4,7 +4,7 @@
  * Installation über HACS (Typ Dashboard) oder manuell als JavaScript-Modul (Dashboard-Ressource).
  * Alle Symbole sind eingebettet; Bildwert "ef:<name>" = eingebautes Symbol, sonst Pfad/URL.
  */
-const EF_VERSION = '2.20.1';
+const EF_VERSION = '2.21.0';
 // feste Spaltenzahlen der Verbraucherliste
 const EF_COLS = ['2', '3', '4', '5', '6'];
 
@@ -1220,7 +1220,7 @@ class EnergieflussCard extends HTMLElement {
     if (this._runTry && Date.now() - this._runTry < 60000) return;
     this._runTry = Date.now();
     const bs = this._runBatts();
-    const wbE = c.wallbox.show_chargetime && c.wallbox.soc_entity ? c.wallbox.entity : '', homeE = wbE ? c.home.entity : '';
+    const wbE = c.wallbox.show_chargetime && c.wallbox.soc_entity ? c.wallbox.entity : '', homeE = c.home.entity;
     const ids = [...new Set([...bs.flatMap((x) => (x.charge_entity || x.discharge_entity) ? [x.discharge_entity, x.charge_entity] : [x.power_entity]), wbE, homeE]
       .filter((x) => x && h.states[x]))];
     if (!ids.length) return;
@@ -1250,9 +1250,10 @@ class EnergieflussCard extends HTMLElement {
       this._ser = this._ser || {};
       const one = (id) => (ser[id] || []).map(([t, v]) => [t, Math.max(v, 0)]);
       const build = { d: () => times.map((t) => [t, sum(t, 'd')]), c: () => times.map((t) => [t, sum(t, 'c')]),
-        wb: () => one(wbE), home: () => one(homeE) };
+        wb: () => one(wbE),
+        home: () => times.map((t) => [t, Math.max(at(ser[homeE], t) - at(ser[wbE], t), 0)]) };   // ohne Wallbox, wie die Live-Werte
       for (const k of Object.keys(build)) {
-        if ((k === 'wb' || k === 'home') && !wbE) continue;
+        if ((k === 'wb' && !wbE) || (k === 'home' && !ser[homeE])) continue;
         const out = build[k]();
         // Live-Werte, die während des Ladens schon kamen, hinten anhängen
         const live = (this._ser[k] || []).filter((x) => x[0] > (out.length ? out[out.length - 1][0] : 0));
@@ -1288,14 +1289,14 @@ class EnergieflussCard extends HTMLElement {
   }
 
   // Angezeigte Uhrzeit beruhigen: kleine Abweichungen (< 20 min) übergehen,
-  // größere erst übernehmen, wenn sie 3 Minuten lang bestehen.
-  _steady(k, t) {
+  // größere erst übernehmen, wenn sie hold Minuten lang bestehen.
+  _steady(k, t, hold = 3) {
     const now = Date.now(), st = (this._stdy = this._stdy || {})[k];
     if (!st || now - st.seen > 10 * 60000) { this._stdy[k] = { t, seen: now, diff: null }; return t; }
     st.seen = now;
     if (Math.abs(t - st.t) < 20 * 60000) { st.diff = null; return st.t; }
     if (!st.diff) st.diff = now;
-    if (now - st.diff >= 3 * 60000) { st.t = t; st.diff = null; }
+    if (now - st.diff >= hold * 60000) { st.t = t; st.diff = null; }
     return st.t;
   }
   _hm(t) { return new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }); }
@@ -1401,6 +1402,23 @@ class EnergieflussCard extends HTMLElement {
       if (car && a.t !== null && b.t !== null) a.e += s * dt / 1000;
     }
     return { b, a };
+  }
+
+  // Zeitpunkt, an dem der Akku leer ist (null = erst nach über 24 h): üblicher Verbrauch je Stunde minus PV-Prognose.
+  // Weicht der gemittelte Verbrauch gerade davon ab, zählt die Abweichung mit und klingt über 2 h ab.
+  _emptyAt(fc, usable, room, rate) {
+    const STEP = 5 * 60000, FADE = 2 * 3600000, LOSS = 0.95, now = Date.now();
+    const usual = (t) => this._base[new Date(t).getHours()];
+    const dev = Math.max(this._rate('home', this._homeNow || 0), rate) - usual(now);
+    let lvl = usable;
+    for (let t = now; t < now + 24 * 3600000; t += STEP) {
+      const mid = t + STEP / 2, load = Math.max(usual(mid) + dev * Math.max(1 - (mid - now) / FADE, 0), 0);
+      const net = ((fc ? fc.power(mid) : 0) - load) * STEP / 3600000 / 1000;   // kWh
+      const next = Math.min(lvl + (net > 0 ? net * LOSS : net / LOSS), usable + room);
+      if (next <= 0) return t + STEP * lvl / (lvl - next);
+      lvl = next;
+    }
+    return null;
   }
 
   // Prognosetext beruhigen: „voll“ und „heute ca. … %“ wechseln nur mit Reserve, neue Werte erst, wenn sie 10 min bestehen.
@@ -1649,8 +1667,11 @@ class EnergieflussCard extends HTMLElement {
       this._ahead = !!sim && Date.now() > fc.rise && sim.b.e >= capSum * (this._ahead ? 0.03 : 0.05);
       if (this._ahead && chg) run = chg;
       else if (phase === 'd' && c.battery.show_runtime && usable > 0) {
-        const h = usable * 1000 / Math.max(rate, 50);
-        run = h > 24 ? 'reicht über 24 h' : 'bis ' + this._hm(this._steady('d', Math.round((Date.now() + h * 3600000) / 600000) * 600000));
+        if (!ready) run = '';   // üblicher Verbrauch lädt noch, sonst springt der Text direkt nach dem Öffnen
+        else {
+          const te = this._base ? this._emptyAt(fc, usable, needTo(100), rate) : Date.now() + usable / Math.max(rate, 50) * 3600000000;
+          run = te === null || te - Date.now() > 24 * 3600000 ? 'reicht über 24 h' : 'bis ' + this._hm(this._steady('d', Math.round(te / 600000) * 600000, 10));
+        }
       } else if (phase === 'c') run = chg;
       if (fc && !ready) car = null;
     }
@@ -1914,7 +1935,6 @@ const EF_HINTS = {
 };
 // Erklärungen hinter dem antippbaren (i) neben der Bezeichnung
 const EF_INFO = {
-  forecast_entity: 'Grundlage für „voll ca.“ und „heute ca. … %“: Die Prognose wird über den Resttag verteilt, davon geht der übliche Hausverbrauch je Stunde ab (Mittel der letzten 14 Tage). Bleibt das Feld leer, wird der Sensor von Forecast.Solar genommen, falls vorhanden.',
   consumers_columns: 'Automatisch: Bis zu 6 Verbraucher stehen in einer Zeile, erst ab 7 kommt eine zweite dazu. Jede Zeile nutzt die volle Breite (ein einzelner Verbraucher nur die halbe), die Zeilenhöhe bleibt immer gleich. Bei 3 Verbrauchern bekommt der stärkste eine doppelt breite Kachel.'
 };
 const efEl = (tag, cls, html) => {

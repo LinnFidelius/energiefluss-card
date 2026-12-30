@@ -102,6 +102,7 @@ Wünsche und Fehler gerne über [Issues](../../issues/new/choose) melden (GitHub
 ## Weitere Karten dieser Reihe
 
 - [Shutter Plan](https://github.com/LinnFidelius/shutter-plan): Rollläden nach Sonne und Zeitfenster
+- [Plug Card](https://github.com/LinnFidelius/plug-card): Steckdosen mit Leistung, Schalter und Verlauf
 - [Server Card](https://github.com/LinnFidelius/server-card): Hypervisor und NAS auf einen Blick
 - [Room Climate Card](https://github.com/LinnFidelius/room-climate-card): Raumklima nach Stockwerken
 - [Smart-Home-Icons](https://github.com/LinnFidelius/smart-home-icons): Symbole im einheitlichen Stil

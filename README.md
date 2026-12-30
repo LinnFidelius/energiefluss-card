@@ -34,7 +34,10 @@ Die Vorschau klappt die Verbraucherliste automatisch auf und wieder zu.
 - Symbolstil der Verbraucherliste separat wählbar; Spaltenzahl auch fest wählbar (2 bis 6 nebeneinander, `consumers_columns`); automatisch stehen bis zu 6 Verbraucher in einer Zeile, ab 7 in zwei; jede Zeile nutzt die volle Breite bei gleicher Höhe (ein einzelner Verbraucher die halbe), bei 3 Verbrauchern bekommt der stärkste eine doppelt breite Kachel
 - Dezenter Link zum Energie-Dashboard (abschaltbar)
 - Symbolstil wählbar: 3D (isometrisch), 2D (flach) oder Linie wie die HA-Icons, Symbole aus [smart-home-icons](https://github.com/LinnFidelius/smart-home-icons)
-- Grafischer Editor, gegliedert nach Allgemein, PV, Netz, Akku, Haus, Wallbox und Verbrauchern
+- Grafischer Editor mit den Reitern Energie, Verbraucher und Anzeige, Reihenfolge per Griff
+- Kurzname je Verbraucher (`short`) mit selbst gesetztem Zeilenumbruch: `Wasch|maschine`; lange Namen stehen zweizeilig, wo Platz ist
+- Helles und dunkles Design getrennt abgestimmt
+- Rahmen und Hintergrund aus dem Theme, mit `transparent: true` ohne Rahmen
 
 
 ## Installation über den Marketplace

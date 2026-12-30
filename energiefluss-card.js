@@ -4,7 +4,7 @@
  * Installation über HACS (Typ Dashboard) oder manuell als JavaScript-Modul (Dashboard-Ressource).
  * Alle Symbole sind eingebettet; Bildwert "ef:<name>" = eingebautes Symbol, sonst Pfad/URL.
  */
-const EF_VERSION = '2.21.0';
+const EF_VERSION = '2.22.0';
 // feste Spaltenzahlen der Verbraucherliste
 const EF_COLS = ['2', '3', '4', '5', '6'];
 
@@ -577,8 +577,14 @@ const EF_ICON_LABELS = {
 // Bild als HTML: Linienstil inline (Farbe wählbar), sonst <img>
 const efPic = (v, style, color) => {
   const s = String(v || '');
+  if (s.startsWith('shi:')) {
+    if (style === 'mono') return `<ha-icon class="mono" icon="${efEsc(s)}" style="color:${color || 'var(--primary-text-color)'}"></ha-icon>`;
+    const n = s.slice(4), u = window.shiBild ? (window.shiBild(n, style === 'icon' ? 'icon-frei' : style) || window.shiBild(n, '3d-frei')) : '';
+    if (u) return `<img class="frei" src="${u}" alt="" draggable="false">`;
+    return '<ha-icon class="mono" icon="mdi:flash"></ha-icon>';
+  }
   if (style === 'mono' && s.startsWith('ef:') && EF_MONO[s.slice(3)])
-    return `<svg class="mono" viewBox="0 0 24 24"><path d="${EF_MONO[s.slice(3)]}" fill="${color || 'var(--primary-text-color)'}"/></svg>`;
+    return `<svg class="mono" viewBox="0 0 24 24"><path d="${EF_MONO[s.slice(3)]}" fill="${color ? efInk(color) : 'var(--primary-text-color)'}"/></svg>`;
   const free = /-frei$/.test(style) || style === 'icon';
   return `<img${free ? ' class="frei"' : ''} src="${efEsc(efImg(v, style))}" alt="" draggable="false">`;
 };
@@ -593,7 +599,7 @@ const efImg = (v, style = '3d') => {
 
 const EF_DEFAULTS = {
   title: '',
-  transparent: true,
+  transparent: false,
   show_autarky: true,
   energy_link: '/energy/electricity',
   icon_style: '3d',
@@ -738,6 +744,77 @@ const efMerge = (base, over) => {
 
 const efEsc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// ---------- Gemeinsame Bausteine (gleicher Code wie bei den anderen Karten) ----------
+const efShy = (t) => t.replace(/([a-zäöüß]{3,})(zimmer|raum|maschine|tisch|spüler|seher|trockner|pumpe|leuchte|lampe|konsole|fritteuse|keller|abgang|schrank|küche|haus|garten|boden|flur)/g, '$1&shy;$2');
+const efLabel = (t) => efShy(efEsc(t)).split('|').map((p) => p.trim()).reduce((o, p, i, a) => (i === 0 ? p : `${o}${/[A-Za-zÄÖÜäöüß]$/.test(a[i - 1]) && /^[a-zäöüß]/.test(p) ? '-' : ''}<br>${p}`), '');
+const efPlain = (t) => String(t || '').replace(/(.)?\s*\|\s*(.)?/g, (m, a, b) => `${a || ''}${a && b && /[A-Za-zÄÖÜäöüß]/.test(a) && /[a-zäöüß]/.test(b) ? '' : ' '}${b || ''}`).trim();
+// Bereichsweises Aktualisieren ohne Neuaufbau, damit nichts flackert oder springt
+function efPatch(el, html) {
+  const t = document.createElement('template');
+  t.innerHTML = html;
+  efMorph(el, t.content);
+}
+function efMorph(a, b) {
+  const an = [...a.childNodes], bn = [...b.childNodes];
+  bn.forEach((y, i) => {
+    const x = an[i];
+    if (!x) { a.appendChild(y); return; }
+    if (x.nodeType !== y.nodeType || x.nodeName !== y.nodeName) { a.replaceChild(y, x); return; }
+    if (x.nodeType !== 1) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; return; }
+    for (const at of [...x.attributes]) if (!y.hasAttribute(at.name)) x.removeAttribute(at.name);
+    for (const at of [...y.attributes]) if (x.getAttribute(at.name) !== at.value) x.setAttribute(at.name, at.value);
+    // Eingaben: Zustand als Eigenschaft übernehmen (Attribute allein ändern ein benutztes Feld nicht), Feld mit Fokus nicht überschreiben
+    if (x.nodeName === 'INPUT') {
+      if (x.type === 'checkbox') x.checked = y.hasAttribute('checked');
+      else if (x.getRootNode().activeElement !== x && x.value !== (y.getAttribute('value') ?? '')) x.value = y.getAttribute('value') ?? '';
+    }
+    if (x.hasAttribute('data-keep') && y.hasAttribute('data-keep')) return; // Inhalt wird per Skript gefüllt (Sensorauswahl, Scrollrad)
+    efMorph(x, y);
+  });
+  for (let i = an.length - 1; i >= bn.length; i--) an[i].remove();
+}
+
+// Eine Berührung, die scrollt (oder ein laufendes Scrollen anhält), öffnet nichts
+const efCalm = (host, root) => {
+  let start = null, moved = false, scrolled = 0;
+  const onScroll = () => { scrolled = Date.now(); if (start) moved = true; };
+  const nodes = [];
+  for (let n = host; n; n = n.parentNode || n.host) nodes.push(n);
+  nodes.push(window);
+  nodes.forEach((n) => n.addEventListener('scroll', onScroll, { passive: true }));
+  root.addEventListener('scroll', (e) => { if (!e.target.classList?.contains('wheel')) onScroll(); }, { capture: true, passive: true });
+  root.addEventListener('pointerdown', (e) => { start = { x: e.clientX, y: e.clientY }; moved = Date.now() - scrolled < 250; }, true);
+  root.addEventListener('pointermove', (e) => { if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) moved = true; }, true);
+  root.addEventListener('pointercancel', () => { moved = true; }, true);
+  root.addEventListener('click', (e) => {
+    const block = moved && e.detail !== 0;
+    start = null;
+    moved = false;
+    if (block) { e.stopPropagation(); e.preventDefault(); }
+  }, true);
+};
+
+// Klapp-Dreieck, in allen Karten gleich: rechts, Spitze oben = offen
+const efTri = (open) => `<svg class="tri" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="${open ? 'M7 14l5-5 5 5z' : 'M7 10l5 5 5-5z'}" fill="currentColor"/></svg>`;
+// Farbe für Balken und Linien: im hellen Design kräftiger
+let efHell = false;
+const efInkCache = new Map();
+const efInk = (c) => {
+  if (!efHell || !/^#[0-9a-f]{6}$/i.test(c)) return c;
+  if (!efInkCache.has(c)) {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2;
+    const h = !d ? 0 : mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4, sat = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+    efInkCache.set(c, `hsl(${Math.round(h * 60)} ${Math.round(sat * (l > 0.8 ? 55 : 100))}% ${Math.round((l > 0.6 ? 0.58 + (l - 0.6) * 0.4 : l) * 100)}%)`);
+  }
+  return efInkCache.get(c);
+};
+// Text in einer Pastellfarbe: im hellen Design dunkel genug zum Lesen
+const efInkText = (c) => {
+  if (!efHell || !/^#[0-9a-f]{6}$/i.test(c)) return c;
+  const m = /^hsl\((\d+) (\d+)%/.exec(efInk(c)) || [0, 0, 0];
+  return `hsl(${m[1]} ${Math.min(+m[2], 65)}% 33%)`;
+};
+
 class EnergieflussCard extends HTMLElement {
   constructor() {
     super();
@@ -800,6 +877,8 @@ class EnergieflussCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    const hell = hass?.themes?.darkMode === false;
+    if (this._config && hell !== this._hell) { this._hell = hell; efHell = hell; this._miniKey = ''; this._consKey = ''; this._build(); }
     if (this._config) { this._update(); this._loadRef(); this._loadRunHist(); this._loadBase(); }
   }
 
@@ -853,6 +932,7 @@ class EnergieflussCard extends HTMLElement {
   // ---------- Aufbau ----------
   _build() {
     const c = this._config;
+    efHell = !!this._hell;
     const lay = this._lay = efLayout(c);
     this._lines = lay.L;
     this._offsets = {}; this._speeds = {};
@@ -884,12 +964,12 @@ class EnergieflussCard extends HTMLElement {
       const n = nd.sys.length > 1 ? c.feed_in : { ...c.feed_in, ...sys, image: sys.image || c.feed_in.image };
       return node(nd.key, nd.x / 4, 22, n, nd.w);
     }).join('');
-    this.shadowRoot.innerHTML = `
+    const html = `
       <style>
         :host { display:block; }
-        ha-card { ${c.transparent ? 'background:transparent;box-shadow:none;border:none;' : ''} overflow:hidden; }
-        .title { font-size:16px; font-weight:500; padding:12px 16px 0; color:var(--primary-text-color); }
-        .flow { position:relative; width:100%; aspect-ratio:400/${lay.H}; }
+        ha-card { ${c.transparent ? 'background:transparent;box-shadow:none;border:none;' : 'padding:12px 14px;'} overflow:hidden; }
+        .title { font-size:16px; font-weight:600; padding:0 0 8px; color:var(--primary-text-color); }
+        .flow { position:relative; ${c.transparent ? 'width:100%;' : 'width:calc(100% + 20px); margin:-6px -10px 0;'} aspect-ratio:400/${lay.H}; }
         svg.lines { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }
         .base { fill:none; stroke-width:2; opacity:.45; }
         .halo { fill:none; stroke-width:12; stroke:black; stroke-linecap:round; }
@@ -899,7 +979,7 @@ class EnergieflussCard extends HTMLElement {
         .node img { width:74%; display:block; margin:0 auto; }
         .node img.frei { width:62%; }
         .node svg.mono { width:44%; display:block; margin:12% auto 8%; }
-        .ci svg.mono { width:22px; height:22px; flex:none; }
+        .ci svg.mono { width:22px; height:22px; flex:none; } .node ha-icon.mono { --mdc-icon-size:54px; display:flex; justify-content:center; margin:12% auto 8%; } .mi ha-icon.mono { --mdc-icon-size:calc(var(--ic) * .58); }
         .val { font-size:16px; font-weight:500; white-space:nowrap; color:var(--primary-text-color); line-height:1.3; }
         .val.idle { color:var(--secondary-text-color); }
         .node.small img { width:64%; } .node.small img.frei { width:54%; } .node.small svg.mono { width:40%; margin:8% auto 4%; } .node.small .val { font-size:13px; } .node.small .sub, .node.small .sub2 { font-size:11px; }
@@ -909,24 +989,25 @@ class EnergieflussCard extends HTMLElement {
         .elink { position:absolute; top:1%; left:2%; font-size:12px; color:var(--secondary-text-color); cursor:pointer; opacity:.75; text-decoration:none; z-index:2; }
         .elink:hover { opacity:1; }
         .autarky { position:absolute; top:1%; right:2%; font-size:12px; color:var(--secondary-text-color); }
-        .cons { container-type:inline-size; margin:4px 8px 8px; border-top:1px solid var(--divider-color, rgba(127,127,127,.25)); }
-        .cons-head { display:flex; align-items:center; justify-content:space-between; padding:10px 0 10px 6px; cursor:pointer;
-                     font-size:14px; color:var(--primary-text-color); user-select:none; -webkit-tap-highlight-color:transparent; }
-        .cons-head .info { color:var(--secondary-text-color); font-size:13px; margin-left:6px; }
+        .cons { container-type:inline-size; margin:4px 0 0; border-top:1px solid var(--divider-color, rgba(127,127,127,.25)); }
+        .cons-head { display:flex; align-items:center; justify-content:space-between; min-height:40px; padding:0; cursor:pointer;
+                     font-size:13px; font-weight:600; color:var(--primary-text-color); user-select:none; -webkit-tap-highlight-color:transparent; }
+        .cons-head .info { color:var(--secondary-text-color); font-size:12px; font-weight:400; margin-left:6px; font-variant-numeric:tabular-nums; }
         /* Klapp-Dreieck: gleiches Symbol wie beim Hauptbild (Spitze oben = zuklappen, unten = aufklappen) */
-        .chev { width:28px; height:28px; margin:-6px -2px -6px 0; display:flex; align-items:center; justify-content:center; flex:none;
+        .chev { width:28px; height:28px; margin:-6px 5px -6px 0; display:flex; align-items:center; justify-content:center; flex:none;
                 color:var(--secondary-text-color); }
         .chev svg { width:22px; height:22px; transition:transform .2s; transform:rotate(180deg); }
         .cons.open .chev svg { transform:none; }
-        .cons-body { display:none; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; padding:0 4px 4px; }
+        .cons-body { display:none; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; padding:0; }
         .cons.open .cons-body { display:grid; }
         .ci { display:flex; align-items:center; gap:8px; padding:8px 10px; border-radius:10px; cursor:pointer;
               background:var(--secondary-background-color, rgba(127,127,127,.12)); user-select:none; -webkit-tap-highlight-color:transparent; }
         .ci ha-icon { --mdc-icon-size:30px; margin:-4px -2px; color:var(--primary-text-color); flex:none; }
         .ci img { width:40px; height:40px; margin:-8px -5px; object-fit:contain; flex:none; }
         .ci .t { min-width:0; }
-        .ci .n { font-size:13px; color:var(--primary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-        .ci .w { font-size:12px; color:var(--secondary-text-color); }
+        .ci .n { font-size:13px; line-height:1.15; color:var(--primary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .ci .n span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:break-word; hyphens:auto; white-space:normal; }
+        .ci .w { font-size:12px; line-height:1.2; color:var(--secondary-text-color); font-variant-numeric:tabular-nums; }
         .ci.idle { opacity:.5; }
         .cons.compact .cons-body { grid-template-columns:repeat(3, minmax(0,1fr)); gap:6px; }
         .cons.compact .ci { padding:6px 8px; gap:6px; border-radius:8px; }
@@ -935,7 +1016,7 @@ class EnergieflussCard extends HTMLElement {
         .cons.compact .ci .n { font-size:12px; } .cons.compact .ci .w { font-size:11px; }
         /* feste Spaltenzahl der Verbraucherliste (Einstellung consumers_columns) */
         .cons.cols-2 .cons-body { grid-template-columns:repeat(2, minmax(0,1fr)); }
-        .cons.cols-3 .cons-body { grid-template-columns:repeat(3, minmax(0,1fr)); }
+        .cons.cols-3 .cons-body { grid-template-columns:repeat(3, minmax(0,1fr)); gap:6px; } .cons.cols-3 .ci { padding:6px 5px 6px 8px; gap:5px; } .cons.cols-3 .ci .n { font-size:12px; letter-spacing:-.1px; }
         .cons.cols-4 .cons-body { grid-template-columns:repeat(4, minmax(0,1fr)); gap:4px; }
         .cons.cols-4 .ci { padding:6px 3px; gap:3px; border-radius:8px; }
         .cons.cols-4 .ci img { width:34px; height:34px; margin:-6px -4px; }
@@ -965,11 +1046,11 @@ class EnergieflussCard extends HTMLElement {
         .cons.auto .ci .n { font-size:13px; } .cons.auto .ci .w { font-size:12px; }
         .cons.auto .empty { box-sizing:border-box; height:var(--h); width:100%; display:flex; align-items:center; padding:0 6px; }
         /* ab 3 Kacheln: Maße wie bei 4 nebeneinander */
-        .cons.auto .ci.eng { padding:2px 3px; gap:3px; border-radius:8px; }
+        .cons.auto .ci.eng { padding:2px 1px 2px 3px; gap:1px; border-radius:8px; }
         .cons.auto .ci.eng img { width:34px; height:34px; margin:-6px -4px; }
         .cons.auto .ci.eng ha-icon { --mdc-icon-size:26px; margin:-4px -1px; }
         .cons.auto .ci.eng svg.mono { width:26px; height:26px; margin:-4px -1px; flex:none; }
-        .cons.auto .ci.eng .n { font-size:11.5px; } .cons.auto .ci.eng .w { font-size:11px; }
+        .cons.auto .ci.eng .n { font-size:11px; letter-spacing:-.25px; } .cons.auto .ci.eng .t { flex:1; } .cons.auto .ci.eng .w { font-size:11px; }
         /* schmale Karte, 5 oder 6 je Zeile: Symbol über dem Text, kleiner, damit die Zeilenhöhe gleich bleibt */
         @container (max-width: 640px) {
           .cons.auto .ci.stk { flex-direction:column; justify-content:center; gap:0; padding:1px 2px; text-align:center; }
@@ -980,13 +1061,14 @@ class EnergieflussCard extends HTMLElement {
         }
         /* Hauptbild zugeklappt: eine Zeile */
         /* Auf-/Zuklappen: eigene runde Schaltfläche, klar getrennt von Autarkie/Werten */
-        .fchev { position:absolute; top:2px; right:6px; width:28px; height:28px; display:flex; align-items:center;
+        .fchev { position:absolute; top:2px; right:5px; width:28px; height:28px; display:flex; align-items:center;
                  justify-content:center; color:var(--secondary-text-color);
                  cursor:pointer; z-index:3; -webkit-tap-highlight-color:transparent; user-select:none; }
+        .fchev::after { content:""; position:absolute; inset:-9px; }
         .fchev svg { width:22px; height:22px; transition:transform .2s; }
         .flow.coll .autarky { right:46px; top:9px; }
         .flow.coll .elink { top:9px; }
-        .mini { display:none; align-items:center; gap:4px; padding:6px 6px 6px 4px; min-height:56px; }
+        .mini { display:none; align-items:center; gap:4px; padding:2px 5px 6px 0; min-height:56px; }
         /* Klick auf freie Kartenfläche klappt auf/zu (Symbole behalten ihre Aktion) */
         .flow.coll, .mini { cursor:pointer; -webkit-tap-highlight-color:transparent; }
         .mi .pic, .mi .mv { cursor:pointer; }
@@ -1016,30 +1098,34 @@ class EnergieflussCard extends HTMLElement {
         .arr .md { fill:none; stroke-linecap:round; }
         /* alle 5 aktiv: etwas kleiner */
         .mini-items.five { --ic:clamp(40px, calc(100cqw / 5 * 0.6), 84px); }
-        .mini .fchev { position:static; flex:none; }
+        .mini .fchev { position:relative; top:0; right:0; flex:none; }
         ha-card.closed .fchev svg { transform:rotate(180deg); }
         .empty { grid-column:1/-1; font-size:13px; color:var(--secondary-text-color); padding:4px 6px 8px; }
       </style>
       <ha-card class="${this._flowOpen ? '' : 'closed'} ${c.collapsed_consumers === 'hide' ? 'hide-cons' : ''}">
         ${c.title ? `<div class="title">${efEsc(c.title)}</div>` : ''}
-        ${c.flow_collapsible ? `<div class="mini"><div class="mini-items${c.wallbox.entity && c.wallbox.mode !== 'never' ? ' five' : ''}" style="--n:${c.wallbox.entity && c.wallbox.mode !== 'never' ? 5 : 4}"></div><span class="fchev" title="Aufklappen"><svg viewBox="0 0 24 24"><path d="M7 14l5-5 5 5z" fill="currentColor"/></svg></span></div>` : ''}
+        ${c.flow_collapsible ? `<div class="mini"><div class="mini-items${c.wallbox.entity && c.wallbox.mode !== 'never' ? ' five' : ''}" style="--n:${c.wallbox.entity && c.wallbox.mode !== 'never' ? 5 : 4}" data-keep></div><span class="fchev" title="Aufklappen"><svg viewBox="0 0 24 24"><path d="M7 14l5-5 5 5z" fill="currentColor"/></svg></span></div>` : ''}
         <div class="flow${c.flow_collapsible ? ' coll' : ''}">
           ${c.flow_collapsible ? `<span class="fchev" title="Zuklappen"><svg viewBox="0 0 24 24"><path d="M7 14l5-5 5 5z" fill="currentColor"/></svg></span>` : ''}
           <svg class="lines" viewBox="0 0 400 ${lay.H}">${lines}</svg>
           <div class="autarky"></div>
           ${c.energy_link && c.energy_link !== 'off' ? `<a class="elink" title="Energie-Dashboard öffnen">Energie &#8250;</a>` : ''}
-          ${fiNodes}${node('pv', 50, 12.6)}${node('grid', 15, 142.8 + lay.d)}${node('battery', lay.battX / 4, 142.8 + lay.d, c.battery, lay.battW)}${node('home', 50, 268.8 + lay.d)}${node('wallbox', 85, 277.2 + lay.d)}
+          ${fiNodes}${node('pv', 50, 12.6)}${node('grid', 15, 142.8 + lay.d)}${node('battery', lay.battX / 4, 142.8 + lay.d, c.battery, lay.battW)}${node('home', 50, 268.8 + lay.d)}${node('wallbox', 85, 285 + lay.d)}
         </div>
         ${c.consumers.length ? `<div class="cons ${this._open ? 'open' : ''} ${['mono', 'mdi'].includes(c.consumers_icon_style === 'same' ? c.icon_style : c.consumers_icon_style) ? 'compact' : ''} ${EF_COLS.includes(String(c.consumers_columns)) ? 'cols-' + c.consumers_columns : 'auto'}">
           <div class="cons-head"><span><span class="ct">${efEsc(c.consumers_title)}</span><span class="info"></span></span><span class="chev"><svg viewBox="0 0 24 24"><path d="M7 14l5-5 5 5z" fill="currentColor"/></svg></span></div>
-          <div class="cons-body"></div></div>` : ''}
+          <div class="cons-body" data-keep></div></div>` : ''}
       </ha-card>`;
+    // Abgleich statt Neuaufbau: beim Umstellen im Editor bleibt die Vorschau ruhig
+    efPatch(this.shadowRoot, html);
 
     this.shadowRoot.querySelectorAll('.node').forEach((el) => {
+      if (el._b) return;
+      el._b = true;
       this._bindGestures(el, () => this._actionCfg('node', el.dataset.node));
     });
     const head = this.shadowRoot.querySelector('.cons-head');
-    if (head) head.addEventListener('click', () => {
+    if (head && !head._b && (head._b = true)) head.addEventListener('click', () => {
       this._open = !this._open;
       this.shadowRoot.querySelector('.cons').classList.toggle('open', this._open);
       if (this._config.consumers_remember) this._saveOpen(this._open);
@@ -1047,20 +1133,20 @@ class EnergieflussCard extends HTMLElement {
     // Hauptbild auf-/zuklappen: Klapp-Dreieck oder Klick auf freie Fläche von Hauptbild bzw. Zeile;
     // Symbole (mit Wert), Energie-Link und Verbraucherliste behalten ihre eigene Aktion
     const card = this.shadowRoot.querySelector('ha-card');
-    if (c.flow_collapsible) card.addEventListener('click', (ev) => {
+    if (!card._b && (card._b = true)) card.addEventListener('click', (ev) => {
       const t = ev.target;
-      if (!t.closest('.flow, .mini') || t.closest('.node, .mi .pic, .mi .mv, .elink')) return;
+      if (!this._config.flow_collapsible || !t.closest('.flow, .mini') || t.closest('.node, .mi .pic, .mi .mv, .elink')) return;
       this._flowOpen = !this._flowOpen;
       card.classList.toggle('closed', !this._flowOpen);
       if (this._config.flow_remember) this._saveOpen(this._flowOpen, 'flow');
     });
     const mini = this.shadowRoot.querySelector('.mini-items');
-    if (mini) this._bindGestures(mini, (e) => {
+    if (mini && !mini._b && (mini._b = true)) this._bindGestures(mini, (e) => {
       const el = e.target.closest('.pic, .mv');
       return el ? this._actionCfg('node', el.closest('.mi').dataset.node) : null;
     });
     const body = this.shadowRoot.querySelector('.cons-body');
-    if (body) this._bindGestures(body, (e) => {
+    if (body && !body._b && (body._b = true)) this._bindGestures(body, (e) => {
       const el = e.target.closest('.ci');
       return el ? this._actionCfg('cons', +el.dataset.idx) : null;
     });
@@ -1582,6 +1668,7 @@ class EnergieflussCard extends HTMLElement {
 
   // ---------- Aktualisierung ----------
   _update() {
+    efHell = !!this._hell;
     const c = this._config, r = this.shadowRoot;
     if (!r.querySelector('.flow')) return;
     const { f, pv, imp, exp, bc, bd, home, wb, pvList, pvEach, batts, fis, fiEach, fi, gbCfg, gbp } = this._flows();
@@ -1602,7 +1689,7 @@ class EnergieflussCard extends HTMLElement {
       const g = r.getElementById('g-' + k);
       g.style.display = on ? '' : 'none';
       r.querySelectorAll(`[data-h="${k}"]`).forEach((hl) => { hl.style.display = on ? '' : 'none'; });
-      if (on) g.querySelectorAll('path').forEach((pa) => pa.setAttribute('stroke', col[k]));
+      if (on) g.querySelectorAll('path').forEach((pa) => pa.setAttribute('stroke', efInk(col[k])));
       this._speeds[k] = on ? this._speed(p) : 0;
     }
 
@@ -1631,13 +1718,13 @@ class EnergieflussCard extends HTMLElement {
     // Netz
     const gridNet = imp - exp;
     const gTxt = Math.abs(gridNet) < c.threshold ? c.grid.name : (gridNet > 0 ? 'Bezug' : 'Einspeisung');
-    const gCol = Math.abs(gridNet) < c.threshold ? '' : (gridNet > 0 ? c.grid.color_import : c.grid.color_export);
+    const gCol = Math.abs(gridNet) < c.threshold ? '' : efInkText(gridNet > 0 ? c.grid.color_import : c.grid.color_export);
     const s1 = this._fmtState(c.grid.secondary_entity), s2 = this._fmtState(c.grid.secondary_entity_2);
     this._setNode('grid', this._fmtW(gridNet), Math.abs(gridNet) < c.threshold,
       `<span style="color:${gCol || 'inherit'}">${efEsc(gTxt)}</span>`,
-      (s1 || s2) ? `heute ${s2 ? `<span style="color:${c.grid.color_export};opacity:.75">&#9664;&#8239;${efEsc(s1 ? s2.replace(/ kWh$/, '') : s2)}</span>` : ''}${s1 && s2 ? ' &nbsp;' : ''}${s1 ? `<span style="color:${c.grid.color_import};opacity:.75">&#9654;&#8239;${efEsc(s1)}</span>` : ''}` : '', true);
+      (s1 || s2) ? `heute ${s2 ? `<span style="color:${efInkText(c.grid.color_export)};opacity:.85">&#9664;&#8239;${efEsc(s1 ? s2.replace(/ kWh$/, '') : s2)}</span>` : ''}${s1 && s2 ? ' &nbsp;' : ''}${s1 ? `<span style="color:${efInkText(c.grid.color_import)};opacity:.85">&#9654;&#8239;${efEsc(s1)}</span>` : ''}` : '', true);
     if (fis.length && (c.grid.show_feed_in || c.grid.show_total)) {
-      const ng = r.getElementById('n-grid'), sp = (t) => `<span style="color:${c.grid.color_export};opacity:.85">${t}</span>`;
+      const ng = r.getElementById('n-grid'), sp = (t) => `<span style="color:${efInkText(c.grid.color_export)};opacity:.9">${t}</span>`;
       const tot = exp + fi - imp;
       ng.querySelector('.sub3').innerHTML = c.grid.show_feed_in ? sp(`Volleinspeisung ${this._fmtW(fi)}`) : '';
       ng.querySelector('.sub4').innerHTML = c.grid.show_total ? sp(`gesamt ${tot >= 0 ? '&#9664;' : '&#9654;'}&#8239;${this._fmtW(tot)}`) : '';
@@ -1702,7 +1789,7 @@ class EnergieflussCard extends HTMLElement {
       el._ef = true;
       el.addEventListener('click', (ev) => {
         ev.stopPropagation();
-        history.pushState(null, '', c.energy_link);
+        history.pushState(null, '', this._config.energy_link);
         window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } }));
       });
     }
@@ -1729,7 +1816,7 @@ class EnergieflussCard extends HTMLElement {
       const st = c.icon_style, it = [];
       // bal = Leistung, die das Element in die Zeile abgibt (+) bzw. aufnimmt (-); daraus die Flussrichtung zwischen Nachbarn
       const add = (key, n, val, side, col, bal) => it.push({ key, bal, val, side, col, html: `<div class="mi" data-node="${key}"><div class="pic">${efPic(n.image, st, n.color || (key === 'grid' ? '#FF9999' : ''))}${side ? `<span class="side">${side}</span>` : ''}</div><div class="mv"${col ? ` style="color:${col}"` : ''}>${val}</div></div>` });
-      if (Math.abs(gridNet) >= c.threshold) add('grid', c.grid, this._fmtW(gridNet), '', gridNet > 0 ? c.grid.color_import : c.grid.color_export, gridNet);
+      if (Math.abs(gridNet) >= c.threshold) add('grid', c.grid, this._fmtW(gridNet), '', efInkText(gridNet > 0 ? c.grid.color_import : c.grid.color_export), gridNet);
       if (pv >= c.threshold) add('pv', c.pv, this._fmtW(pv), '', '', pv);
       if (bw >= c.threshold) add('battery', c.battery, this._fmtW(bw), capSum > 0 ? `${Math.round(soc)} %` : '', '', bd - bc);
       add('home', c.home, this._fmtW(home), '', '', -home);
@@ -1772,7 +1859,7 @@ class EnergieflussCard extends HTMLElement {
         mi.innerHTML = it.map((x, i) => {
           const a = arrs[i - 1];
           const [x1, x2] = a && a.dir < 0 ? ['100%', '0%'] : ['0%', '100%'];
-          const arr = !a ? '' : `<span class="arr">${a.dir ? `<svg><line class="mb" x1="${x1}" x2="${x2}" y1="50%" y2="50%" stroke="${a.col}"/><line class="md" data-a="${a.id}" x1="${x1}" x2="${x2}" y1="50%" y2="50%" stroke="${a.col}"/></svg>` : ''}</span>`;
+          const arr = !a ? '' : `<span class="arr">${a.dir ? `<svg><line class="mb" x1="${x1}" x2="${x2}" y1="50%" y2="50%" stroke="${efInk(a.col)}"/><line class="md" data-a="${a.id}" x1="${x1}" x2="${x2}" y1="50%" y2="50%" stroke="${efInk(a.col)}"/></svg>` : ''}</span>`;
           return arr + x.html;
         }).join('');
         this._miniKey = struct; this._miniU = 0;
@@ -1782,7 +1869,7 @@ class EnergieflussCard extends HTMLElement {
           if (!el) return;
           const v = el.querySelector('.mv');
           if (v.textContent !== x.val) v.textContent = x.val;
-          if (v.style.color !== (x.col || '')) v.style.color = x.col || '';
+          if (v._col !== x.col) { v._col = x.col; v.style.color = x.col || ''; }
           const sd = el.querySelector('.side');
           if (sd && sd.textContent !== x.side) sd.textContent = x.side;
         });
@@ -1808,10 +1895,10 @@ class EnergieflussCard extends HTMLElement {
     const n = this.shadowRoot.getElementById('n-' + key);
     if (!n) return;
     const v = n.querySelector('.val');
-    v.textContent = val;
+    if (v.textContent !== val) v.textContent = val;
     v.classList.toggle('idle', !!idle);
     const a = n.querySelector('.sub'), b = n.querySelector('.sub2');
-    if (html) { a.innerHTML = sub || ''; b.innerHTML = sub2 || ''; } else { a.textContent = sub || ''; b.textContent = sub2 || ''; }
+    efPatch(a, html ? sub || '' : efEsc(sub || '')); efPatch(b, html ? sub2 || '' : efEsc(sub2 || ''));
   }
 
   _updateConsumers() {
@@ -1831,7 +1918,7 @@ class EnergieflussCard extends HTMLElement {
         ? efPic(cs.image, st)
         : `<ha-icon icon="${efEsc(cs.icon || 'mdi:flash')}"></ha-icon>`;
       const name = cs.name || this._hass?.states[cs.entity]?.attributes?.friendly_name || cs.entity;
-      rows.push({ i, w, html: (cls = '', sty = '') => `<div class="ci ${active ? '' : 'idle'} ${cls}" style="${sty}" data-idx="${i}">${pic}<div class="t"><div class="n">${efEsc(name)}</div><div class="w">${this._fmtW(w)}</div></div></div>` });
+      rows.push({ i, w, html: (cls = '', sty = '') => `<div class="ci ${active ? '' : 'idle'} ${cls}" style="${sty}" data-idx="${i}">${pic}<div class="t"><div class="n">${/\bstk\b/.test(cls) ? efEsc(efPlain(cs.short || name)) : `<span lang="de">${efLabel(cs.short || name)}</span>`}</div><div class="w">${this._fmtW(w)}</div></div></div>` });
     });
     // automatisch: so wenige Zeilen wie möglich (bis 6 je Zeile), gleichmäßig verteilt und immer volle Breite; bei 3 der stärkste doppelt breit, ein einzelner halb breit wie bei 2
     const n = rows.length;
@@ -1847,7 +1934,7 @@ class EnergieflussCard extends HTMLElement {
         return x.html(`${n >= 3 ? 'eng' : ''}${Math.ceil(n / lines) > 4 ? ' stk' : ''}`, `--k:${k}${wide ? ';--p:2' : ''}`);
       }).join('');
     }
-    if (html !== this._consKey) { body.innerHTML = html; this._consKey = html; }
+    if (html !== this._consKey) { efPatch(body, html); this._consKey = html; }
     r.querySelector('.cons-head .info').textContent = `· ${count} aktiv · ${this._fmtW(sum)}`;
   }
 
@@ -1894,7 +1981,7 @@ class EnergieflussCard extends HTMLElement {
 const EF_LABELS = {
   title: 'Titel (optional)', transparent: 'Transparenter Hintergrund', show_autarky: 'Autarkie anzeigen', icon_style: 'Symbolstil', energy_link: 'Beim Tippen auf „Energie“ öffnen', autarky_mode: 'Autarkie-Berechnung', autarky_entity: 'Autarkie-Sensor heute (optional)',
   speed: 'Tempo der Animation (1 = normal)', power_unit: 'Leistung anzeigen in', threshold: 'Schwelle für Linien', kilo_threshold: 'Ab hier in kW anzeigen (bei W / kW automatisch)',
-  decimals_kw: 'Nachkommastellen bei kW', entity: 'Leistungs-Sensor', name: 'Name', image: 'Symbol',
+  decimals_kw: 'Nachkommastellen bei kW', entity: 'Leistungs-Sensor', name: 'Name', short: 'Kurzname in der Kachel', image: 'Symbol',
   color: 'Farbe', secondary_entity: 'Zusatzwert (z. B. heute)', secondary_entity_2: 'Zusatzwert 2 (Einspeisung heute)',
   invert: 'Vorzeichen umkehren', import_entity: 'Bezug-Sensor (statt kombiniert)', export_entity: 'Einspeise-Sensor (statt kombiniert)',
   color_import: 'Farbe Bezug', color_export: 'Farbe Einspeisung', soc_entity: 'Ladestand-Sensor (SoC)',
@@ -1928,13 +2015,12 @@ const EF_ENERGY_LINKS = [
   { value: 'off', label: 'Aus' }, { value: '/energy', label: 'Zusammenfassung' }, { value: '/energy/electricity', label: 'Strom' },
   { value: '/energy/gas', label: 'Gas' }, { value: '/energy/water', label: 'Wasser' }
 ];
-const EF_HINTS = {
-  icon_style: 'Icon ist der vereinfachte, flache Stil ohne Sockel. Linie ist einfarbig wie die HA-Symbole.',
-  energy_link: 'Reiter des Energie-Dashboards, der sich öffnet. „Eigener Link“ nimmt jeden Dashboard-Pfad.',
-  consumers_icon_style: 'Linie und HA-Symbol zeigen die Verbraucher kompakter.'
-};
 // Erklärungen hinter dem antippbaren (i) neben der Bezeichnung
 const EF_INFO = {
+  icon_style: 'Icon ist der vereinfachte, flache Stil ohne Sockel. Linie ist einfarbig wie die Symbole von Home Assistant.',
+  energy_link: 'Reiter des Energie-Dashboards, der sich öffnet. „Eigener Link“ nimmt jeden Dashboard-Pfad.',
+  consumers_icon_style: 'Linie und HA-Symbol zeigen die Verbraucher kompakter.',
+  short: 'Steht nur in der Kachel. Ein senkrechter Strich | setzt den Zeilenumbruch selbst: Wasch|maschine ergibt Wasch- und maschine, Kleiner|Fernseher zwei Zeilen ohne Bindestrich.',
   consumers_columns: 'Automatisch: Bis zu 6 Verbraucher stehen in einer Zeile, erst ab 7 kommt eine zweite dazu. Jede Zeile nutzt die volle Breite (ein einzelner Verbraucher nur die halbe), die Zeilenhöhe bleibt immer gleich. Bei 3 Verbrauchern bekommt der stärkste eine doppelt breite Kachel.'
 };
 const efEl = (tag, cls, html) => {
@@ -1948,13 +2034,48 @@ const efXBtn = (cls) => { const b = efEl('button', cls || 'ef-x', '&#10005;'); b
 // Art eines Schema-Eintrags: native ha-form, Auswahlknöpfe, Symbolfeld, Klappbereich
 const efKind = (it) => {
   if (it.type === 'expandable') return 'expand';
-  if (it.type === 'grid') return it.schema.every((x) => efKind(x) === 'native') ? 'native' : 'mixed';
+  if (it.type === 'grid') return it.schema.every((x) => efKind(x) === 'num') ? 'grid2' : 'mixed';
   const s = it.selector || {};
   if (s.ef_icon) return 'icon';
   if (s.ef_color) return 'color';
+  if (s.boolean) return 'switch';
+  if (s.number) return 'num';
+  if (s.text) return 'text';
   if (s.ef_chips) return 'chips';
   if (s.select && !s.select.custom_value && Array.isArray(s.select.options) && s.select.options.length <= 20) return 'chips';
   return 'native';
+};
+
+// Bezeichnung mit (i): die Erklärung klappt darunter auf
+const efHead = (it, env) => {
+  const lab = efEl('em', '', efEsc(env.label(it)));
+  if (!EF_INFO[it.name]) return [lab, null];
+  const b = efEl('button', 'info', 'i'), p = efEl('p', 'help', efEsc(EF_INFO[it.name]));
+  b.type = 'button'; b.setAttribute('aria-label', 'Erklärung'); p.hidden = true;
+  b.addEventListener('click', () => { p.hidden = !p.hidden; b.setAttribute('aria-expanded', String(!p.hidden)); });
+  lab.appendChild(b);
+  return [lab, p];
+};
+const efSwitch = (it, scope, env) => {
+  const el = efEl('label', 'sw', `<span>${efEsc(env.label(it))}</span><input type="checkbox"><b></b>`), inp = el.querySelector('input');
+  inp.addEventListener('change', () => scope.put({ [it.name]: inp.checked }));
+  return { el, update: () => { inp.checked = !!scope.view()[it.name]; } };
+};
+const efNumField = (it, scope, env) => {
+  const n = it.selector.number, el = efEl('label', 'num', `<span>${efEsc(env.label(it))}${n.unit_of_measurement && !env.label(it).includes(n.unit_of_measurement) ? ` (${n.unit_of_measurement})` : ''}</span><input type="number" inputmode="decimal">`), inp = el.querySelector('input');
+  inp.min = n.min; inp.max = n.max; inp.step = n.step || 1;
+  const upd = (force) => { const v = scope.view()[it.name]; if (force || inp.getRootNode().activeElement !== inp) inp.value = v ?? ''; inp.placeholder = env.ph ? env.ph(it.name) : ''; };
+  // Leer = Standardwert, der nach dem Verlassen wieder erscheint
+  inp.addEventListener('change', () => { const v = parseFloat(String(inp.value).replace(',', '.')); scope.put({ [it.name]: Number.isFinite(v) ? Math.min(Math.max(v, n.min), n.max) : undefined }); upd(true); });
+  return { el, update: () => upd() };
+};
+const efTextField = (it, scope, env) => {
+  const el = efEl('div', 'ef-field'), [lab, help] = efHead(it, env), tf = efEl('div', 'tf', '<input type="text" placeholder=" "><button type="button" class="clr" aria-label="Leeren">&times;</button>'), inp = tf.querySelector('input');
+  el.appendChild(lab); if (help) el.appendChild(help); el.appendChild(tf);
+  const upd = (force) => { const raw = scope.raw()[it.name], std = scope.view()[it.name]; if (force || inp.getRootNode().activeElement !== inp) inp.value = raw ?? ''; inp.placeholder = (raw ? '' : std) || (env.ph ? env.ph(it.name) : '') || ' '; };
+  inp.addEventListener('change', () => { scope.put({ [it.name]: inp.value.trim() }); upd(true); });
+  tf.querySelector('.clr').addEventListener('click', () => { inp.value = ''; scope.put({ [it.name]: '' }); upd(true); });
+  return { el, update: () => upd() };
 };
 
 function efChips(it, scope, env) {
@@ -1963,19 +2084,11 @@ function efChips(it, scope, env) {
   const cust = s.ef_chips && s.ef_chips.custom;
   let customMode = false;
   const el = efEl('div', 'ef-field');
-  const lab = efEl('div', 'ef-lab', efEsc(env.label(it)));
-  if (EF_INFO[name]) {
-    // (i) öffnet eine schwebende Erklärung, die nichts verschiebt
-    const ib = efEl('button', 'ef-i', 'i'); ib.type = 'button'; ib.setAttribute('aria-label', 'Erklärung');
-    const tip = efEl('div', 'ef-tip', efEsc(EF_INFO[name])); tip.hidden = true;
-    ib.addEventListener('click', (ev) => { ev.stopPropagation(); tip.hidden = !tip.hidden; });
-    tip.addEventListener('click', () => { tip.hidden = true; });
-    lab.append(ib, tip);
-  }
-  el.appendChild(lab);
-  const row = efEl('div', 'ef-chips');
+  const [lab, help] = efHead(it, env);
+  el.appendChild(lab); if (help) el.appendChild(help);
+  const row = efEl('div', 'chips wrap');
   row.setAttribute('role', 'radiogroup');
-  const mk = (label) => { const b = efEl('button', 'ef-chip', efEsc(label)); b.type = 'button'; b.setAttribute('role', 'radio'); row.appendChild(b); return b; };
+  const mk = (label) => { const b = efEl('button', '', efEsc(label)); b.type = 'button'; b.setAttribute('role', 'radio'); row.appendChild(b); return b; };
   const btns = opts.map((o) => {
     const b = mk(o.label);
     b.addEventListener('click', () => { customMode = false; scope.put({ [name]: o.value }); upd(); });
@@ -1995,13 +2108,12 @@ function efChips(it, scope, env) {
   }
   el.appendChild(row);
   if (box) el.appendChild(box);
-  if (EF_HINTS[name]) el.appendChild(efEl('div', 'ef-hint2', efEsc(EF_HINTS[name])));
   function upd() {
     const v = scope.view()[name];
     const isCust = !!cust && (customMode || (v !== undefined && v !== '' && !opts.some((o) => o.value === v)));
-    btns.forEach((b, i) => { const on = !isCust && opts[i].value === v; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); });
+    btns.forEach((b, i) => { const on = !isCust && opts[i].value === v; b.classList.toggle('sel', on); b.setAttribute('aria-checked', String(on)); });
     if (cb) {
-      cb.classList.toggle('on', isCust); cb.setAttribute('aria-checked', String(isCust));
+      cb.classList.toggle('sel', isCust); cb.setAttribute('aria-checked', String(isCust));
       box.hidden = !isCust;
       const t = v === 'off' || v === undefined ? '' : String(v);
       if (isCust && input.getRootNode().activeElement !== input && input.value !== t) input.value = t;
@@ -2014,14 +2126,14 @@ function efChips(it, scope, env) {
 function efSymbolDialog({ value, style, onPick }) {
   const st = style === 'mdi' ? '3d' : style;
   const names = Object.keys(EF_ICONS).filter((k) => k.startsWith('3d/')).map((k) => k.slice(3))
-    .map((n) => ({ n, label: EF_ICON_LABELS[n] || n })).sort((a, b) => a.label.localeCompare(b.label, 'de'));
+    .map((n) => ({ n: 'ef:' + n, label: EF_ICON_LABELS[n] || n }))
+    .concat((window.shiBilder ? window.shiBilder('3d-frei') : []).filter((n) => !EF_ICONS['3d/' + n]).map((n) => ({ n: 'shi:' + n, label: n.charAt(0).toUpperCase() + n.slice(1).replace(/-/g, ' ') }))).sort((a, b) => a.label.localeCompare(b.label, 'de'));
   const ov = efEl('div', 'ef-dlg-ov');
   ov.innerHTML = `<style>
-    .ef-dlg-ov { position:fixed; inset:0; z-index:100000; background:rgba(0,0,0,.55); display:flex; align-items:flex-end; justify-content:center; }
-    .ef-dlg { background:var(--card-background-color,#1c1c1c); color:var(--primary-text-color,#fff); width:min(560px,100%); height:min(640px,88vh);
-      display:flex; flex-direction:column; border-radius:16px 16px 0 0; font-family:var(--ha-font-family-body, Roboto, sans-serif); }
-    @media (min-width:600px) { .ef-dlg-ov { align-items:center; } .ef-dlg { border-radius:16px; } }
-    .ef-dlg-h { display:flex; align-items:center; justify-content:space-between; padding:12px 16px 4px; font-size:16px; }
+    .ef-dlg-ov { position:fixed; inset:0; z-index:100000; background:rgba(0,0,0,.5); display:flex; align-items:center; justify-content:center; }
+    .ef-dlg { background:var(--card-background-color,#1c1c1c); color:var(--primary-text-color,#fff); width:min(94vw,460px); height:min(640px,88vh); box-sizing:border-box;
+      display:flex; flex-direction:column; border-radius:16px; font-family:var(--ha-font-family-body, Roboto, sans-serif); }
+    .ef-dlg-h { display:flex; align-items:center; justify-content:space-between; padding:12px 14px 4px; font-size:16px; } .ef-dlg-h b { font-weight:500; }
     .ef-dlg button { font:inherit; color:inherit; cursor:pointer; }
     .ef-dlg-x { background:none; border:none; font-size:18px; width:36px; height:36px; border-radius:50%; }
     .ef-dlg-in { position:relative; margin:4px 16px 8px; }
@@ -2052,9 +2164,9 @@ function efSymbolDialog({ value, style, onPick }) {
   </div>`;
   const grid = ov.querySelector('.ef-dlg-g');
   names.forEach(({ n, label }) => {
-    const b = efEl('button', 'ef-t' + (value === 'ef:' + n ? ' on' : ''), efPic('ef:' + n, st, '') + `<span>${efEsc(label)}</span>`);
+    const b = efEl('button', 'ef-t' + (value === n ? ' on' : ''), efPic(n, st, '') + `<span>${efEsc(label)}</span>`);
     b.type = 'button'; b.dataset.l = label.toLowerCase();
-    b.addEventListener('click', () => { close(); onPick('ef:' + n); });
+    b.addEventListener('click', () => { close(); onPick(n); });
     grid.appendChild(b);
   });
   const none = efEl('div', 'ef-dlg-none', 'Kein Symbol gefunden'); none.hidden = true; grid.appendChild(none);
@@ -2067,7 +2179,7 @@ function efSymbolDialog({ value, style, onPick }) {
   q.addEventListener('input', filter);
   qx.addEventListener('click', () => { q.value = ''; filter(); q.focus(); });
   const own = ov.querySelector('.own'), ox = own.parentNode.querySelector('.ef-x');
-  if (value && !String(value).startsWith('ef:')) own.value = value;
+  if (value && !/^(ef|shi):/.test(value)) own.value = value;
   ox.hidden = !own.value;
   own.addEventListener('input', () => { ox.hidden = !own.value; });
   ox.addEventListener('click', () => { own.value = ''; ox.hidden = true; own.focus(); });
@@ -2094,22 +2206,22 @@ const efHex = (v) => (/^#[0-9a-f]{6}$/i.test(v || '') ? String(v).toUpperCase() 
 function efColorField(it, scope, env) {
   const name = it.name;
   const el = efEl('div', 'ef-field');
-  const fold = efEl('button', 'ef-fold');
+  const fold = efEl('button', 'fold');
   fold.type = 'button';
-  fold.innerHTML = `<span>${efEsc(env.label(it))}</span><s></s><i>&#9662;</i>`;
-  const body = efEl('div', 'ef-colbody'); body.hidden = true;
-  const sw = efEl('div', 'ef-swatches');
-  const std = efEl('button', 'ef-chip', 'Standard'); std.type = 'button';
+  fold.innerHTML = `<span>${efEsc(env.label(it))}</span><s></s>${efTri(false)}`;
+  const body = efEl('div', 'foldin'); body.hidden = true;
+  const sw = efEl('div', 'swatches');
+  const std = efEl('button', 'add', 'Standard'); std.type = 'button';
   const btns = EF_PALETTE.map((c) => { const b = efEl('button'); b.type = 'button'; b.style.background = c; b.dataset.c = c; b.title = c; b.setAttribute('aria-label', c); sw.appendChild(b); return b; });
-  const free = efEl('div', 'ef-lab2', 'Frei wählen');
-  const rng = efEl('input', 'ef-hue'); rng.type = 'range'; rng.min = 0; rng.max = 100; rng.value = 12; rng.setAttribute('aria-label', 'Farbton');
-  const hexRow = efEl('div', 'ef-hex');
+  const free = efEl('em', '', 'Frei wählen');
+  const rng = efEl('input', 'hue'); rng.type = 'range'; rng.min = 0; rng.max = 100; rng.value = 12; rng.setAttribute('aria-label', 'Farbton');
+  const hexRow = efEl('div', 'hex');
   const dot = efEl('s'); const hex = efEl('input'); hex.type = 'text'; hex.maxLength = 7; hex.setAttribute('aria-label', 'Farbcode');
   hexRow.append(dot, hex);
-  body.append(std, sw, free, rng, hexRow);
+  body.append(sw, std, free, rng, hexRow);
   el.append(fold, body);
   const set = (v) => { scope.put({ [name]: v }); upd(); };
-  fold.addEventListener('click', () => { body.hidden = !body.hidden; fold.classList.toggle('open', !body.hidden); });
+  fold.addEventListener('click', () => { body.hidden = !body.hidden; efPatch(fold.querySelector('svg').parentNode, `<span>${efEsc(env.label(it))}</span><s></s>${efTri(!body.hidden)}`); upd(); });
   std.addEventListener('click', () => set(''));
   btns.forEach((b) => b.addEventListener('click', () => set(b.dataset.c)));
   rng.addEventListener('input', () => { const c = efHue(rng.value * 3.6); dot.style.background = c; hex.value = c; });
@@ -2119,7 +2231,7 @@ function efColorField(it, scope, env) {
     const raw = efHex(scope.raw()[name]);
     fold.querySelector('s').style.background = raw || 'transparent';
     fold.querySelector('s').textContent = raw ? '' : '–';
-    std.classList.toggle('on', !raw);
+    std.classList.toggle('sel', !raw);
     btns.forEach((b) => b.classList.toggle('on', b.dataset.c === raw));
     dot.style.background = raw || 'transparent';
     if (force || hex.getRootNode().activeElement !== hex) hex.value = raw;
@@ -2130,10 +2242,10 @@ function efColorField(it, scope, env) {
 function efIconField(it, scope, env) {
   const name = it.name;
   const el = efEl('div', 'ef-field');
-  el.appendChild(efEl('div', 'ef-lab', efEsc(env.label(it))));
+  el.appendChild(efEl('em', '', efEsc(env.label(it))));
   const row = efEl('div', 'ef-ico');
   const pic = efEl('span', 'ef-prev'), txt = efEl('span', 'ef-icotxt');
-  const pick = efEl('button', 'ef-btn', 'Symbol wählen'); pick.type = 'button';
+  const pick = efEl('button', '', 'Symbol wählen'); pick.type = 'button';
   const clr = efXBtn();
   row.append(pic, txt, pick, clr);
   el.appendChild(row);
@@ -2146,7 +2258,7 @@ function efIconField(it, scope, env) {
     const v = scope.view()[name], st = env.style();
     const key = st + '|' + (v || '');
     clr.hidden = !scope.raw()[name];
-    txt.textContent = !v ? 'Standard' : (String(v).startsWith('ef:') ? (EF_ICON_LABELS[String(v).slice(3)] || String(v).slice(3)) : 'Eigenes Bild');
+    txt.textContent = !v ? 'Standard' : (String(v).startsWith('ef:') ? (EF_ICON_LABELS[String(v).slice(3)] || String(v).slice(3)) : String(v).startsWith('shi:') ? String(v).slice(4) : 'Eigenes Bild');
     if (key !== last) { last = key; pic.innerHTML = v ? efPic(v, st === 'mdi' ? '3d' : st, '') : ''; }
   }
   return { el, update: upd };
@@ -2205,7 +2317,15 @@ function efBuild(schema, scope, env) {
     if (k === 'mixed') { walk(it.schema); return; }
     flush();
     let b;
-    if (k === 'chips') b = efChips(it, scope, env);
+    if (k === 'grid2') {
+      const g = efEl('div', 'grid2');
+      it.schema.forEach((x) => { const f = efNumField(x, scope, env); g.appendChild(f.el); ups.push(f.update); });
+      el.appendChild(g); return;
+    }
+    if (k === 'switch') b = efSwitch(it, scope, env);
+    else if (k === 'num') b = efNumField(it, scope, env);
+    else if (k === 'text') b = efTextField(it, scope, env);
+    else if (k === 'chips') b = efChips(it, scope, env);
     else if (k === 'icon') b = efIconField(it, scope, env);
     else if (k === 'color') b = efColorField(it, scope, env);
     else {
@@ -2214,15 +2334,21 @@ function efBuild(schema, scope, env) {
         put: (patch) => scope.put({ [it.name]: { ...(scope.raw()[it.name] || {}), ...patch } })
       } : scope;
       const inner = efBuild(it.schema, sub, env);
-      const p = document.createElement('ha-expansion-panel');
-      p.header = it.title; p.outlined = true; p.className = 'ef-exp';
-      p.appendChild(inner.el);
-      b = { el: p, update: inner.update };
+      b = efFold(it.title, inner.el);
+      b.update = inner.update;
     }
     el.appendChild(b.el); ups.push(b.update);
   });
   walk(schema); flush();
   return { el, update: () => ups.forEach((u) => u()) };
+}
+
+// Klappbereich innerhalb einer Gruppe
+function efFold(title, inner) {
+  const el = efEl('div'), btn = efEl('button', 'fold', `<span>${efEsc(title)}</span>${efTri(false)}`), box = efEl('div', 'foldin');
+  btn.type = 'button'; btn.setAttribute('aria-expanded', 'false'); box.hidden = true; box.appendChild(inner); el.append(btn, box);
+  btn.addEventListener('click', () => { box.hidden = !box.hidden; btn.setAttribute('aria-expanded', String(!box.hidden)); efPatch(btn, `<span>${efEsc(title)}</span>${efTri(!box.hidden)}`); });
+  return { el };
 }
 
 const EF_IMG = { ef_icon: {} };
@@ -2239,7 +2365,7 @@ const efLook = (colors) => efSub('Aussehen', [
 ]);
 const S = { entity: { domain: 'sensor' } };
 const EF_SCHEMA = [
-  { type: 'expandable', name: '', flatten: true, title: 'Allgemein', schema: [
+  { type: 'expandable', name: '', flatten: true, title: 'Karte', schema: [
     { name: 'title', selector: { text: {} } },
     { name: 'icon_style', selector: { select: { options: EF_STYLES } } },
     { name: 'energy_link', selector: { ef_chips: { options: EF_ENERGY_LINKS, custom: { label: 'Eigener Link', placeholder: '/lovelace/seite' } } } },
@@ -2250,7 +2376,15 @@ const EF_SCHEMA = [
     // Entitätsauswahl volle Breite: im Raster steht ihre Beschriftung sonst versetzt über dem Feld
     { name: 'autarky_mode', selector: { select: { mode: 'dropdown', options: [
       { value: 'day', label: 'Tageswert' }, { value: 'live', label: 'Live' }] } } },
-    { name: 'autarky_entity', selector: S },
+    { name: 'autarky_entity', selector: S }
+  ] },
+  { type: 'expandable', name: '', flatten: true, title: 'Hauptbild auf-/zuklappen', schema: [
+    { name: 'flow_collapsible', selector: { boolean: {} } },
+    { name: 'flow_start', selector: { select: { options: [{ value: 'open', label: 'aufgeklappt' }, { value: 'closed', label: 'zugeklappt (eine Zeile)' }] } } },
+    { name: 'flow_remember', selector: { boolean: {} } },
+    { name: 'collapsed_consumers', selector: { select: { options: [{ value: 'keep', label: 'anzeigen' }, { value: 'hide', label: 'ausblenden' }] } } }
+  ] },
+  { type: 'expandable', name: '', flatten: true, title: 'Leistung und Animation', schema: [
     { name: 'power_unit', selector: { select: { mode: 'dropdown', options: [
       { value: 'auto', label: 'W / kW automatisch' }, { value: 'W', label: 'immer W' }] } } },
     { type: 'grid', name: '', schema: [
@@ -2262,12 +2396,6 @@ const EF_SCHEMA = [
       { name: 'kilo_threshold', selector: { number: { min: 0, max: 100000, step: 100, mode: 'box', unit_of_measurement: 'W' } } },
       { name: 'decimals_kw', selector: { number: { min: 0, max: 3, step: 1, mode: 'box' } } }
     ] }
-  ] },
-  { type: 'expandable', name: '', flatten: true, title: 'Hauptbild auf-/zuklappen', schema: [
-    { name: 'flow_collapsible', selector: { boolean: {} } },
-    { name: 'flow_start', selector: { select: { options: [{ value: 'open', label: 'aufgeklappt' }, { value: 'closed', label: 'zugeklappt (eine Zeile)' }] } } },
-    { name: 'flow_remember', selector: { boolean: {} } },
-    { name: 'collapsed_consumers', selector: { select: { options: [{ value: 'keep', label: 'anzeigen' }, { value: 'hide', label: 'ausblenden' }] } } }
   ] },
   { type: 'expandable', name: 'pv', title: 'PV (Eigenverbrauch)', schema: [
     efSub('Sensoren', [{ name: 'entity', selector: S }, { name: 'secondary_entity', selector: S }, { name: 'show_breakdown', selector: { boolean: {} } }]),
@@ -2301,7 +2429,7 @@ const EF_SCHEMA = [
     ]),
     efLook(['color']), efActions()
   ] },
-  { type: 'expandable', name: 'feed_in', title: 'Volleinspeisung – Darstellung', schema: [
+  { type: 'expandable', name: 'feed_in', title: 'Volleinspeisung', schema: [
     { name: 'layout', selector: { select: { mode: 'dropdown', options: [
       { value: 'combined', label: 'Ein Knoten mit Summe' }, { value: 'separate', label: 'Ein Knoten je Anlage (max. 3)' }] } } },
     { name: 'show_breakdown', selector: { boolean: {} } },
@@ -2343,7 +2471,7 @@ const EF_SCHEMA = [
     ]),
     efLook(['color']), efActions()
   ] },
-  { type: 'expandable', name: '', flatten: true, title: 'Verbraucherliste – Allgemein', schema: [
+  { type: 'expandable', name: '', flatten: true, title: 'Darstellung der Liste', schema: [
     { name: 'consumers_title', selector: { text: {} } },
     { name: 'consumers_open', selector: { boolean: {} } },
     { name: 'consumers_remember', selector: { boolean: {} } },
@@ -2376,14 +2504,14 @@ const EF_BATT_SCHEMA = [
   { name: 'separate', selector: { boolean: {} } }
 ];
 const EF_LISTS = [
-  { path: ['pv', 'extra'], title: 'Weitere PV-Anlagen (Eigenverbrauch)', schema: EF_PV_SCHEMA, add: '+ PV-Anlage hinzufügen',
+  { path: ['pv', 'extra'], title: 'Weitere PV-Anlagen (Eigenverbrauch)', schema: EF_PV_SCHEMA, add: 'PV-Anlage hinzufügen',
     hint: 'Werden mit der Haupt-PV summiert. Ausnahme: Anlagen mit Linie in den Akku (z. B. Garage-PV mit eigener Batterie).', item: () => ({ entity: '', name: 'PV 2' }) },
-  { path: ['feed_in', 'systems'], title: 'Volleinspeise-Anlagen', schema: EF_FI_SCHEMA, add: '+ Volleinspeise-Anlage hinzufügen',
+  { path: ['feed_in', 'systems'], title: 'Volleinspeise-Anlagen', schema: EF_FI_SCHEMA, add: 'Volleinspeise-Anlage hinzufügen',
     hint: 'Speisen direkt ins Netz ein, ohne das Haus zu versorgen.', item: () => ({ entity: '', name: 'Anlage' }) },
-  { path: ['battery', 'extra'], title: 'Weitere Akkus', schema: EF_BATT_SCHEMA, add: '+ Akku hinzufügen',
+  { path: ['battery', 'extra'], title: 'Weitere Akkus', schema: EF_BATT_SCHEMA, add: 'Akku hinzufügen',
     hint: 'Leistung wird summiert, der Ladestand nach Kapazität gemittelt.', item: () => ({ name: 'Akku 2', capacity_kwh: 10, min_soc: 5 }) },
-  { path: ['consumers'], title: 'Verbraucher', schema: null, add: '+ Verbraucher hinzufügen',
-    hint: 'Reihenfolge mit den Pfeilen festlegen. Ein Bild hat Vorrang vor dem Symbol.', item: () => ({ entity: '', name: 'Neuer Verbraucher', icon: 'mdi:flash', threshold: 5 }) }
+  { path: ['consumers'], title: 'Verbraucher', schema: null, add: 'Verbraucher hinzufügen',
+    hint: 'Reihenfolge am Griff ziehen. Ein Bild hat Vorrang vor dem Symbol.', item: () => ({ entity: '', icon: 'mdi:flash', threshold: 5 }) }
 ];
 const efGet = (o, path) => path.reduce((a, k) => (a ? a[k] : undefined), o) || [];
 const efSet = (o, path, val) => {
@@ -2397,21 +2525,78 @@ const EF_CONSUMER_SCHEMA = [
   { name: 'entity', selector: S },
   { type: 'grid', name: '', schema: [
     { name: 'name', selector: { text: {} } },
+    { name: 'short', selector: { text: {} } },
     { name: 'threshold', selector: { number: { min: 0, max: 5000, step: 1, mode: 'box', unit_of_measurement: 'W' } } }
   ] },
   efSub('Bild und Symbol', [{ name: 'image', selector: EF_IMG }, { name: 'icon', selector: { icon: {} } }]),
   efActions()
 ];
 
+const EF_EDIT_CSS = `
+:host{display:block;font-size:14px;color:var(--primary-text-color);--acc:#5B9BD5;--soft:rgba(128,128,128,.14)}
+button{font:inherit;color:inherit;border:0;background:var(--soft);border-radius:12px;padding:8px 10px;cursor:pointer}
+button.sel{background:var(--acc);color:#000;font-weight:600}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;padding:3px;background:var(--soft);border-radius:16px;margin-bottom:10px}
+.tabs button{background:none;padding:8px 2px;font-size:13px}.tabs button.sel{background:var(--acc)}
+p{font-size:12px;color:var(--secondary-text-color);margin:8px 2px}
+em{display:block;font-style:normal;font-size:12px;color:var(--secondary-text-color);margin:10px 0 4px}
+.list{display:flex;flex-direction:column;gap:6px}
+.card{background:var(--soft);border-radius:16px;overflow:hidden}.card.pad{padding:10px 12px;margin-bottom:8px}.card.drag{background:color-mix(in srgb,var(--acc) 35%,transparent);box-shadow:0 6px 16px #0006}
+.grp{margin-bottom:8px}.gh{width:100%;display:flex;align-items:center;gap:10px;background:none;text-align:left;padding:12px;border-radius:0}.gh span{flex:1;min-width:0;display:flex;flex-direction:column}.gh strong{font-size:14px}.gb{padding:0 12px 12px}.gb>em:first-child{margin-top:0}
+.info{width:22px;height:22px;min-width:0;padding:0;border-radius:50%;margin-left:6px;font:italic 700 13px serif;display:inline-flex;align-items:center;justify-content:center;vertical-align:middle}.help{background:var(--soft);border-radius:12px;padding:10px;line-height:1.6;color:var(--primary-text-color)}
+.line{display:flex;align-items:stretch}.fo1{flex:1;padding:9px 10px 9px 0}.grip{background:none;font-size:22px;padding:0 8px;touch-action:none;cursor:grab;color:var(--secondary-text-color)}
+.main{flex:1;min-width:0;display:flex;align-items:center;gap:10px;background:none;text-align:left;padding:6px 10px 6px 0}
+.main>span:not(.mini):not(.tone){flex:1;min-width:0;display:flex;flex-direction:column}small{font-size:11px;color:var(--secondary-text-color);display:flex;align-items:center;gap:4px}
+.star{color:#FFC20D;display:inline-flex}
+.mini{width:32px;height:32px;flex:none;display:flex;align-items:center;justify-content:center;color:var(--acc)}.mini img{width:32px;height:32px;object-fit:contain}.mini .ln{display:flex}
+.body{padding:0 12px 12px}
+.chips{display:flex;gap:4px}.chips button{flex:1;padding:8px 2px;font-size:13px;min-width:0}.chips.wrap{flex-wrap:wrap}.chips.wrap button{flex:none;padding:8px 12px}.chips button:disabled{opacity:.4;cursor:default}.pick{margin-top:6px}
+.sw{display:flex;align-items:center;gap:10px;padding:10px 0 2px;cursor:pointer}.sw span{flex:1}.sw input{position:absolute;opacity:0;width:0;height:0}
+.sw b{width:38px;height:22px;border-radius:22px;background:#80808066;position:relative;flex:none}.sw b::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:16px;background:#fff;transition:left .15s}
+.sw input:checked+b{background:var(--acc)}.sw input:checked+b::after{left:19px}.sw input:focus-visible+b{outline:2px solid var(--acc);outline-offset:2px}
+.sub{margin:-2px 0 4px 22px;padding-left:10px;border-left:2px solid var(--soft)}.sub .sw{padding-top:4px;font-size:13px}
+input[type=text],input[type=number]{box-sizing:border-box;width:100%;font:inherit;color:var(--primary-text-color);background:var(--soft);border:1px solid var(--divider-color);border-radius:10px;padding:8px}
+.tf{position:relative}.tf input{padding-right:36px}.clr{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:28px;height:28px;padding:0;border-radius:50%;background:none;font-size:20px;line-height:1;color:var(--secondary-text-color)}.tf input:placeholder-shown+.clr{display:none}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px}.num span{display:block;font-size:12px;color:var(--secondary-text-color);margin:6px 0 3px}
+.fold{width:100%;display:flex;align-items:center;gap:10px;margin-top:10px;text-align:left}.fold>span:first-child{flex:1}.fold s{width:22px;height:22px;border-radius:7px;flex:none}.fold .mini{width:26px;height:26px}.fold .mini img{width:26px;height:26px}
+.foldin{padding:4px 0 2px}
+.stabs{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.stabs button{flex:1 0 auto;padding:6px 8px;font-size:12px;border-radius:10px}
+.syms{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:4px;max-height:236px;overflow-y:auto;overscroll-behavior:contain;margin-top:6px;color:var(--acc)}.syms button{padding:4px;height:44px;display:flex;align-items:center;justify-content:center;min-width:0}.syms img{width:34px;height:34px;object-fit:contain}.syms .auto{font-size:11px}.syms button.sel{box-shadow:0 0 0 2px var(--primary-text-color)}
+.add{width:100%;margin-top:8px}.acts{display:grid;grid-template-columns:1fr;gap:4px;margin-top:12px}.del{color:var(--error-color,#c33)}
+.undo{display:flex;align-items:center;gap:10px;padding:8px 8px 8px 14px;margin-bottom:8px;border-radius:14px;background:var(--soft);font-size:13px}.undo span{flex:1}.undo button{background:var(--acc);color:#000;font-weight:600}
+.msg{color:var(--primary-text-color)}
+.foot{display:flex;justify-content:space-between;gap:8px;margin-top:14px;font-size:12px;color:var(--secondary-text-color)}.foot a{color:inherit}
+.swatches{display:grid;grid-template-columns:repeat(9,1fr);gap:4px;margin-top:8px}.swatches button{height:28px;min-width:0;padding:0;border-radius:7px}.swatches button.on{box-shadow:0 0 0 3px var(--primary-text-color)}
+.range{margin:4px 0}.range input{width:100%;margin:6px 0}.range input.hue{-webkit-appearance:none;appearance:none;height:18px;border-radius:9px;background:linear-gradient(90deg,#f88,#ff8,#8f8,#8ff,#88f,#f8f,#f88)}.hue::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:26px;border-radius:5px;background:#fff;box-shadow:0 1px 5px #000a}
+.hex{display:flex;gap:8px;align-items:center;margin-top:8px}.hex s{width:36px;height:36px;border-radius:10px;flex:none}
+.farbe{width:14px;height:14px;border-radius:4px;flex:none}.gb .card{background:var(--soft)}.haf{margin-top:8px}.sect{margin-top:10px}
+.ef-field{margin:0}.ef-sec>:first-child em:first-child{margin-top:0}
+.ef-custom,.ef-ico{display:flex;align-items:center;gap:8px;margin-top:8px;position:relative}.ef-ico{margin-top:0}.ef-custom input{padding-right:40px}.ef-x{background:none;padding:0;width:36px;height:36px;flex:none;color:var(--secondary-text-color)}.ef-custom .ef-x{position:absolute;right:2px}
+.ef-prev{width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;cursor:pointer;border-radius:10px;background:var(--soft)}.ef-prev img{width:38px;height:38px;object-fit:contain}.ef-prev svg.mono{width:28px;height:28px}.ef-icotxt{flex:1;min-width:0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fold s{text-decoration:none;text-align:center;line-height:22px;color:var(--secondary-text-color)}ha-form{display:block;margin:8px 0}.swatches button{border:1px solid #0002}.main .ef-mini{flex:none!important;width:32px!important;height:32px;display:flex!important;align-items:center;justify-content:center}.ef-mini img{width:32px;height:32px;object-fit:contain}.ef-mini svg.mono{width:24px;height:24px}[hidden]{display:none!important}
+`;
+
+// Aufbau wie bei den anderen Karten: Reiter, Gruppen, Auswahlknöpfe, Schalter. Jedes Feld wird einmal angelegt und danach nur aktualisiert, nichts springt.
+// Reiter -> Gruppen: Titel aus EF_SCHEMA oder Nummer der Liste aus EF_LISTS
+const EF_TABS = [
+  ['energie', 'Energie', ['PV (Eigenverbrauch)', 0, 'Netz', 'Akku', 2, 'Haus', 'Wallbox', 1, 'Volleinspeisung']],
+  ['verbraucher', 'Verbraucher', [3, 'Darstellung der Liste']],
+  ['anzeige', 'Anzeige', ['Karte', 'Hauptbild auf-/zuklappen', 'Leistung und Animation']]
+];
+
 class EnergieflussCardEditor extends HTMLElement {
   constructor() {
     super();
+    this.attachShadow({ mode: 'open' });
+    efCalm(this, this.shadowRoot);
     this._config = {};
     this._built = false;
   }
 
   setConfig(config) {
-    const c = JSON.parse(JSON.stringify(config || {}));
+    const j = JSON.stringify(config || {});
+    if (j === this._last) return; // eigenes Echo nicht neu einlesen
+    const c = JSON.parse(j);
     // alte Felder übernehmen
     (c.consumers || []).forEach((cs) => {
       if (cs.switch_entity && !cs.hold_action) {
@@ -2425,12 +2610,12 @@ class EnergieflussCardEditor extends HTMLElement {
     });
     this._config = c;
     if (!this._built) this._build();
-    else this._refresh();
+    else this._refresh(true);
   }
 
   set hass(hass) {
     this._hass = hass;
-    this.querySelectorAll('ha-form').forEach((f) => { f.hass = hass; });
+    this.shadowRoot.querySelectorAll('ha-form').forEach((f) => { f.hass = hass; });
   }
 
   async _loadHa() {
@@ -2445,85 +2630,9 @@ class EnergieflussCardEditor extends HTMLElement {
   async _build() {
     this._built = true;
     await this._loadHa();
-    this.innerHTML = `
-      <style>
-        .ef-cons-panel { margin-top:8px; display:block; }
-        .ef-item { margin:6px 0; border:1px solid var(--divider-color, #555); border-radius:10px; }
-        .ef-row { display:flex; align-items:center; gap:6px; padding:6px 8px; }
-        .ef-title { flex:1; min-width:0; cursor:pointer; }
-        .ef-name { font-size:14px; color:var(--primary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-        .ef-ent { font-size:12px; color:var(--secondary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-        .ef-row button { background:none; border:1px solid var(--divider-color, #555); color:var(--primary-text-color);
-          border-radius:6px; width:34px; height:32px; font-size:15px; cursor:pointer; flex:none; }
-        .ef-item.open .ef-edit { transform:rotate(180deg); }
-        .ef-detail { display:none; padding:0 8px 8px; }
-        .ef-item.open .ef-detail { display:block; }
-        .ef-btns { display:flex; justify-content:flex-end; margin:8px 0 0; }
-        .ef-btns button, .ef-add { background:none; border:1px solid var(--divider-color, #555); color:var(--primary-text-color);
-          border-radius:6px; padding:4px 12px; font-size:14px; cursor:pointer; }
-        .ef-add { margin:8px 0 4px; padding:8px 12px; width:100%; }
-        .ef-hint { font-size:12px; color:var(--secondary-text-color); margin:4px 0 8px; }
-        .ef-inner { padding:0 4px 8px; }
-        .ef-exp { display:block; margin:8px 0; }
-        .ef-sec { display:block; padding:4px 0; }
-        .ef-field { margin:10px 0 12px; padding:0 4px; }
-        .ef-lab { font-size:14px; color:var(--primary-text-color); margin-bottom:6px; position:relative; }
-        .ef-i { width:20px; height:20px; margin-left:8px; padding:0; border-radius:50%; border:1px solid var(--secondary-text-color);
-          background:none; color:var(--secondary-text-color); font:italic 600 12px/18px serif; cursor:pointer; vertical-align:1px; }
-        .ef-tip { position:absolute; left:0; right:0; top:26px; z-index:5; padding:10px 12px; border-radius:10px; font-size:13px; line-height:1.4;
-          background:var(--card-background-color, #2a2a2a); color:var(--primary-text-color); border:1px solid var(--divider-color, #555);
-          box-shadow:0 4px 14px rgba(0,0,0,.35); cursor:pointer; }
-        .ef-tip[hidden] { display:none; }
-        .ef-chips { display:flex; flex-wrap:wrap; gap:8px; }
-        .ef-chip { min-height:36px; padding:6px 14px; border-radius:18px; border:1px solid var(--divider-color, #555); background:none;
-          color:var(--primary-text-color); font:inherit; font-size:14px; cursor:pointer; text-align:left; }
-        .ef-chip.on { background:#5B9BD5; border-color:#5B9BD5; color:#000; font-weight:500; }
-        .ef-custom, .ef-ico { display:flex; align-items:center; gap:8px; margin-top:8px; position:relative; }
-        .ef-ico { margin-top:0; }
-        .ef-custom[hidden] { display:none; }
-        .ef-custom input { flex:1; min-width:0; box-sizing:border-box; height:40px; padding:0 40px 0 12px; border-radius:10px;
-          border:1px solid var(--divider-color, #555); background:var(--secondary-background-color, #2a2a2a); color:var(--primary-text-color); font:inherit; font-size:14px; }
-        .ef-x { background:none; border:none; color:var(--secondary-text-color); font-size:16px; width:36px; height:36px; cursor:pointer; flex:none; }
-        .ef-custom .ef-x { position:absolute; right:2px; }
-        .ef-hint2 { font-size:12px; color:var(--secondary-text-color); margin-top:6px; }
-        .ef-prev { width:48px; height:48px; flex:none; display:flex; align-items:center; justify-content:center; cursor:pointer;
-          border-radius:10px; background:var(--secondary-background-color, #2a2a2a); }
-        .ef-prev img { width:40px; height:40px; object-fit:contain; }
-        .ef-prev svg.mono { width:28px; height:28px; }
-        .ef-icotxt { flex:1; min-width:0; font-size:14px; color:var(--primary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-        .ef-btn { min-height:36px; padding:4px 14px; border-radius:18px; border:1px solid var(--divider-color, #555); background:none;
-          color:var(--primary-text-color); font:inherit; font-size:14px; cursor:pointer; flex:none; }
-        .ef-ico .ef-x[hidden] { display:none; }
-        .ef-fold { display:flex; align-items:center; gap:10px; width:100%; min-height:40px; padding:4px 4px 4px 0; background:none; border:none;
-          color:var(--primary-text-color); font:inherit; font-size:14px; cursor:pointer; text-align:left; }
-        .ef-fold span { flex:1; }
-        .ef-fold s { width:28px; height:28px; border-radius:8px; border:1px solid var(--divider-color, #555); text-decoration:none; text-align:center; line-height:26px; color:var(--secondary-text-color); }
-        .ef-fold i { font-style:normal; transition:transform .2s; color:var(--secondary-text-color); }
-        .ef-fold.open i { transform:rotate(180deg); }
-        .ef-colbody[hidden] { display:none; }
-        .ef-colbody .ef-chip { margin:4px 0 8px; }
-        .ef-swatches { display:grid; grid-template-columns:repeat(auto-fill, minmax(30px, 1fr)); gap:6px; }
-        .ef-swatches button { height:30px; min-width:0; padding:0; border-radius:8px; border:1px solid #0003; cursor:pointer; }
-        .ef-swatches button.on { box-shadow:0 0 0 3px var(--primary-text-color); }
-        .ef-lab2 { font-size:12px; color:var(--secondary-text-color); margin:12px 0 6px; }
-        input.ef-hue { -webkit-appearance:none; appearance:none; width:100%; height:18px; border-radius:9px; margin:0;
-          background:linear-gradient(90deg,#f88,#ff8,#8f8,#8ff,#88f,#f8f,#f88); }
-        input.ef-hue::-webkit-slider-thumb { -webkit-appearance:none; width:10px; height:26px; border-radius:5px; background:#fff; box-shadow:0 1px 5px #000a; }
-        input.ef-hue::-moz-range-thumb { width:10px; height:26px; border:none; border-radius:5px; background:#fff; box-shadow:0 1px 5px #000a; }
-        .ef-hex { display:flex; align-items:center; gap:8px; margin-top:10px; }
-        .ef-hex s { width:36px; height:36px; border-radius:10px; flex:none; border:1px solid var(--divider-color, #555); }
-        .ef-hex input { flex:1; min-width:0; box-sizing:border-box; height:40px; padding:0 12px; border-radius:10px; border:1px solid var(--divider-color, #555);
-          background:var(--secondary-background-color, #2a2a2a); color:var(--primary-text-color); font:inherit; font-size:14px; text-transform:uppercase; }
-      </style>
-      <div class="ef-main"></div>
-      ${EF_LISTS.map((l, li) => `<ha-expansion-panel class="ef-cons-panel" data-li="${li}" outlined>
-        <div class="ef-inner">
-          <div class="ef-hint">${l.hint}</div>
-          <div class="ef-cons"></div>
-          <button class="ef-add">${l.add}</button>
-        </div>
-      </ha-expansion-panel>`).join('')}
-      <div class="ef-hint" style="display:flex;justify-content:space-between"><a href="https://github.com/LinnFidelius/energiefluss-card/issues/new/choose" target="_blank" rel="noopener" style="color:inherit">Fehler melden oder Wunsch äußern</a><span>Energiefluss Card ${EF_VERSION}</span></div>`;
+    const root = this.shadowRoot;
+    root.innerHTML = `<style>${EF_EDIT_CSS}</style><div class="tabs"></div><div class="inh"></div>
+      <div class="foot"><a href="https://github.com/LinnFidelius/energiefluss-card/issues/new/choose" target="_blank" rel="noopener">Fehler melden oder Wunsch äußern</a><span>Energiefluss Card ${EF_VERSION}</span></div>`;
     this._top = {
       raw: () => this._config,
       view: () => { const d = efMerge(EF_DEFAULTS, this._config); delete d.consumers; return d; },
@@ -2531,109 +2640,149 @@ class EnergieflussCardEditor extends HTMLElement {
     };
     this._label = (sc) => EF_LABELS[sc.name] || sc.title || sc.name;
     this._env = { hass: () => this._hass, label: this._label, style: () => this._config.icon_style || EF_DEFAULTS.icon_style };
-    this._main = efBuild(EF_SCHEMA, this._top, this._env);
-    this.querySelector('.ef-main').appendChild(this._main.el);
-    this._lens = {}; this._openIdx = {};
-    this.querySelectorAll('.ef-cons-panel').forEach((panel) => {
-      const li = +panel.dataset.li, l = EF_LISTS[li];
-      panel.querySelector('.ef-add').addEventListener('click', () => {
-        const list = [...efGet(this._config, l.path), l.item()];
-        this._config = efSet(this._config, l.path, list);
-        this._openIdx[li] = list.length - 1;
-        this._renderList(li);
-        this._fire();
-      });
+    this._ups = []; this._heads = []; this._lists = {}; this._openIdx = {};
+    const tabs = root.querySelector('.tabs'), inh = root.querySelector('.inh'), pages = [];
+    EF_TABS.forEach(([, label, groups], ti) => {
+      const b = efEl('button', '', label), page = efEl('div');
+      b.type = 'button';
+      b.addEventListener('click', () => pages.forEach(([bt, pg]) => { bt.classList.toggle('sel', bt === b); pg.hidden = bt !== b; }));
+      pages.push([b, page]); tabs.appendChild(b); inh.appendChild(page);
+      groups.forEach((g, gi) => page.appendChild(typeof g === 'number' ? this._listGroup(g, ti === 1) : this._schemaGroup(EF_SCHEMA.find((x) => x.title === g), ti === 2 && gi === 0)));
     });
+    pages[0][0].click();
     this._refresh();
   }
 
-  _panelHeader(li) {
-    const p = this.querySelector(`.ef-cons-panel[data-li="${li}"]`);
-    if (p) p.header = `${EF_LISTS[li].title} (${efGet(this._config, EF_LISTS[li].path).length})`;
+  // Gruppe mit Titel und Kurzinfo
+  _group(title, info, body, open) {
+    const el = efEl('div', 'card grp'), btn = efEl('button', 'gh'), box = efEl('div', 'gb');
+    btn.type = 'button'; box.hidden = !open; box.appendChild(body);
+    const head = () => { btn.setAttribute('aria-expanded', String(!box.hidden)); efPatch(btn, `<span><strong>${efEsc(title)}</strong><small>${efEsc(info())}</small></span>${efTri(!box.hidden)}`); };
+    btn.addEventListener('click', () => { box.hidden = !box.hidden; head(); });
+    this._heads.push(head);
+    el.append(btn, box);
+    return el;
+  }
+  _schemaGroup(sc, open) {
+    const scope = sc.name ? {
+      raw: () => this._config[sc.name] || {}, view: () => this._top.view()[sc.name] || {},
+      put: (patch) => this._top.put({ [sc.name]: { ...(this._config[sc.name] || {}), ...patch } })
+    } : this._top;
+    // die ersten Unterbereiche (Sensoren) direkt zeigen, nur Weiteres einklappen
+    const list = sc.schema.flatMap((x) => (x.type === 'expandable' && x.title === 'Sensoren' ? x.schema : [x]));
+    const b = efBuild(list, scope, this._env);
+    this._ups.push(b.update);
+    const info = () => {
+      const v = this._top.view(), n = sc.name ? v[sc.name] : v, c = this._config;
+      if (sc.title === 'Karte') return EF_STYLES.find((x) => x.value === v.icon_style)?.label || '';
+      if (sc.title.startsWith('Hauptbild')) return v.flow_collapsible ? 'an' : 'aus';
+      if (sc.title.startsWith('Leistung')) return v.power_unit === 'W' ? 'immer W' : 'W / kW automatisch';
+      if (sc.title.startsWith('Darstellung')) return v.consumers_columns === 'auto' ? 'automatisch' : `${v.consumers_columns} nebeneinander`;
+      if (sc.name === 'feed_in') return efGet(c, ['feed_in', 'systems']).length ? (n.layout === 'separate' ? 'ein Knoten je Anlage' : 'ein Knoten mit Summe') : 'nicht genutzt';
+      return n.entity || n.soc_entity || n.import_entity || 'nicht eingestellt';
+    };
+    return this._group(sc.title, info, b.el, open);
   }
 
-  _refresh() {
-    if (!this._main) return;
-    this._main.update();
+  _listGroup(li, open) {
+    const l = EF_LISTS[li], el = efEl('div'), undo = efEl('div', 'undo'), box = efEl('div', 'list'), add = efEl('button', 'add', efEsc(l.add));
+    undo.hidden = true; add.type = 'button';
+    el.append(undo, box, add, efEl('p', '', efEsc(l.hint)));
+    this._lists[li] = { box, undo, len: -1 };
+    add.addEventListener('click', () => { const nl = [...efGet(this._config, l.path), l.item()]; this._openIdx[li] = nl.length - 1; this._put(li, nl); });
+    return this._group(l.title, () => { const n = efGet(this._config, l.path).length; return n ? `${n} ${n === 1 ? 'Eintrag' : 'Einträge'}` : 'nicht genutzt'; }, el, open);
+  }
+  _put(li, nl) { this._config = efSet(this._config, EF_LISTS[li].path, nl); this._renderList(li); this._fire(); }
+
+  _refresh(all) {
+    if (!this._ups) return;
+    this._ups.forEach((u) => u());
     EF_LISTS.forEach((l, li) => {
-      const list = efGet(this._config, l.path);
-      if (list.length !== this._lens[li]) this._renderList(li);
-      else {
-        this.querySelectorAll(`.ef-cons-panel[data-li="${li}"] .ef-item`).forEach((it, i) => {
-          if (it._b) it._b.update();
-          if (it._setHead) it._setHead(list[i]);
-        });
-      }
-      this._panelHeader(li);
+      const L = this._lists[li], list = efGet(this._config, l.path);
+      if (all || list.length !== L.len) { if (list.length !== L.len) this._renderList(li); else [...L.box.children].forEach((it) => it._b?.update()); }
     });
+    this._heads.forEach((h) => h());
   }
 
   _renderList(li) {
-    const l = EF_LISTS[li];
-    const box = this.querySelector(`.ef-cons-panel[data-li="${li}"] .ef-cons`);
-    if (!box) return;
-    const list = efGet(this._config, l.path);
-    this._lens[li] = list.length;
-    box.innerHTML = '';
-    list.forEach((cs, i) => {
-      const item = document.createElement('div');
-      item.className = 'ef-item' + (this._openIdx[li] === i ? ' open' : '');
-      item.innerHTML = `<div class="ef-row">
-          <div class="ef-title"><div class="ef-name"></div><div class="ef-ent"></div></div>
-          <button data-a="up" title="nach oben">&#8593;</button><button data-a="down" title="nach unten">&#8595;</button>
-          <button data-a="edit" class="ef-edit" title="bearbeiten">&#9662;</button>
-        </div><div class="ef-detail"><div class="ef-btns"><button data-a="del">&#10005; Entfernen</button></div></div>`;
-      const setHead = (c) => {
-        item.querySelector('.ef-name').textContent = c?.name || c?.entity || `${l.title} ${i + 1}`;
-        item.querySelector('.ef-ent').textContent = c?.entity || c?.soc_entity || '';
-      };
-      setHead(cs);
-      item._setHead = setHead;
-      const toggle = () => item.classList.toggle('open');
-      item.querySelector('.ef-title').addEventListener('click', toggle);
-      item.querySelectorAll('button').forEach((b) => b.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        if (b.dataset.a === 'edit') toggle(); else this._move(li, i, b.dataset.a);
-      }));
-      const scope = {
-        raw: () => efGet(this._config, l.path)[i] || {}, view: () => efGet(this._config, l.path)[i] || {},
-        put: (patch) => {
-          const nl = [...efGet(this._config, l.path)];
-          nl[i] = { ...nl[i], ...patch };
-          this._config = efSet(this._config, l.path, nl);
-          setHead(nl[i]);
-          this._fire();
-        }
-      };
+    const l = EF_LISTS[li], L = this._lists[li], list = efGet(this._config, l.path);
+    L.len = list.length;
+    const rows = list.map((_, i) => {
+      const item = efEl('div', 'card', '<div class="line"><button type="button" class="grip" aria-label="Verschieben">&#8801;</button><button type="button" class="main"></button></div>');
+      item.dataset.row = i;
+      const main = item.querySelector('.main'), body = efEl('div', 'body');
+      const raw = () => efGet(this._config, l.path)[i] || {};
       const env = { ...this._env, label: (sc) => (sc.name === 'threshold' ? EF_LABELS.threshold_c : this._label(sc)),
-        style: () => {
-          const c = this._config, st = c.consumers_icon_style;
-          return l.path[0] === 'consumers' && st && st !== 'same' ? st : (c.icon_style || EF_DEFAULTS.icon_style);
-        } };
-      item._b = efBuild(l.schema || EF_CONSUMER_SCHEMA, scope, env);
-      item._b.update();
-      item.querySelector('.ef-detail').insertBefore(item._b.el, item.querySelector('.ef-detail .ef-btns'));
-      box.appendChild(item);
+        ph: (n) => (n === 'short' ? efPlain(raw().name || '') : n === 'threshold' ? '5' : n === 'name' ? this._hass?.states[raw().entity]?.attributes?.friendly_name || '' : ''),
+        style: () => { const c = this._config, st = c.consumers_icon_style; return l.path[0] === 'consumers' && st && st !== 'same' ? st : (c.icon_style || EF_DEFAULTS.icon_style); } };
+      const head = () => {
+        const c = raw(), st = env.style();
+        const pic = l.path[0] !== 'consumers' ? '' : `<span class="ef-mini">${c.image && st !== 'mdi' ? efPic(c.image, st) : `<ha-icon icon="${efEsc(c.icon || 'mdi:flash')}"></ha-icon>`}</span>`;
+        main.setAttribute('aria-expanded', String(!body.hidden));
+        efPatch(main, `${pic}<span>${efEsc(c.name || this._hass?.states[c.entity]?.attributes?.friendly_name || c.entity || 'Neuer Eintrag')}<small>${efEsc(c.entity || c.soc_entity || 'Sensor fehlt')}</small></span>${efTri(!body.hidden)}`);
+      };
+      const scope = { raw, view: raw, put: (patch) => { const nl = [...efGet(this._config, l.path)]; nl[i] = { ...nl[i], ...patch }; Object.keys(patch).forEach((k) => { if (nl[i][k] === '' || nl[i][k] === undefined) delete nl[i][k]; }); this._config = efSet(this._config, l.path, nl); head(); this._fire(); } };
+      // Inhalt erst beim Öffnen anlegen
+      const fill = () => {
+        if (item._b) return;
+        item._b = efBuild(l.schema || EF_CONSUMER_SCHEMA, scope, env);
+        const del = efEl('div', 'acts', '<button type="button" class="del">Entfernen</button>');
+        del.firstChild.addEventListener('click', () => this._remove(li, i));
+        body.append(item._b.el, del);
+        item._b.update();
+        const up = item._b.update; item._b.update = () => { up(); head(); };
+      };
+      body.hidden = this._openIdx[li] !== i;
+      if (!body.hidden) fill();
+      main.addEventListener('click', () => { body.hidden = !body.hidden; if (!body.hidden) fill(); this._openIdx[li] = body.hidden ? null : i; head(); });
+      item.querySelector('.grip').addEventListener('pointerdown', (e) => this._drag(li, item, e));
+      item.appendChild(body);
+      if (!item._b) item._b0 = head;
+      head();
+      return item;
     });
-    this._openIdx[li] = null;
-    this._panelHeader(li);
+    L.box.replaceChildren(...(rows.length ? rows : []));
   }
 
-  _move(li, i, a) {
-    const l = EF_LISTS[li];
-    const nl = [...efGet(this._config, l.path)];
-    let open = i;
-    if (a === 'del') { nl.splice(i, 1); open = null; }
-    if (a === 'up' && i > 0) { [nl[i - 1], nl[i]] = [nl[i], nl[i - 1]]; open = i - 1; }
-    if (a === 'down' && i < nl.length - 1) { [nl[i + 1], nl[i]] = [nl[i], nl[i + 1]]; open = i + 1; }
-    this._config = efSet(this._config, l.path, nl);
-    this._openIdx[li] = open;
-    this._renderList(li);
-    this._fire();
+  _remove(li, i) {
+    const l = EF_LISTS[li], nl = [...efGet(this._config, l.path)], item = nl.splice(i, 1)[0], u = this._lists[li].undo;
+    this._openIdx[li] = null;
+    u.innerHTML = `<span>${efEsc(item.name || item.entity || 'Eintrag')} entfernt</span><button type="button">Rückgängig</button>`;
+    u.hidden = false;
+    u.querySelector('button').addEventListener('click', () => { const back = [...efGet(this._config, l.path)]; back.splice(Math.min(i, back.length), 0, item); u.hidden = true; this._put(li, back); });
+    this._put(li, nl);
+  }
+
+  // Verschieben per Griff (wie bei Shutter Card)
+  _drag(li, row, ev) {
+    ev.preventDefault();
+    const grip = row.querySelector('.grip'), list = row.parentElement;
+    grip.setPointerCapture?.(ev.pointerId);
+    row.classList.add('drag');
+    const move = (e) => {
+      const before = [...list.children].find((el) => el !== row && e.clientY < el.getBoundingClientRect().top + el.offsetHeight / 2);
+      if (before !== row.nextElementSibling) {
+        const rest = [...list.children].filter((el) => el !== row), at = before ? rest.indexOf(before) : rest.length;
+        rest.slice(0, at).forEach((el) => list.insertBefore(el, row));
+        rest.slice(at).reverse().forEach((el) => list.insertBefore(el, row.nextElementSibling));
+      }
+    };
+    const end = () => {
+      ['pointermove', 'pointerup', 'pointercancel'].forEach((n) => grip.removeEventListener(n, n === 'pointermove' ? move : end));
+      row.classList.remove('drag');
+      const order = [...list.children].map((el) => Number(el.dataset.row));
+      if (order.every((v, i) => v === i)) return;
+      const old = efGet(this._config, EF_LISTS[li].path);
+      this._openIdx[li] = null; this._put(li, order.map((i) => old[i]));
+    };
+    grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', end); grip.addEventListener('pointercancel', end);
   }
 
   _fire() {
-    this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: this._clean(this._config) }, bubbles: true, composed: true }));
+    const out = this._clean(this._config);
+    this._last = JSON.stringify(out);
+    this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: out }, bubbles: true, composed: true }));
+    this._refresh();
   }
 
   // Nur Werte speichern, die von den Standardwerten abweichen
